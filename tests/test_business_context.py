@@ -6,11 +6,11 @@ from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 from uuid import uuid4
 
-from business_context import ROOT, default_period, fiscal_year_start, last_complete_days, load_context
-from generate_telecom_fixture import generate
-from app_store import decimal_value
+from rev.business_context import ROOT, default_period, fiscal_year_start, last_complete_days, load_context
+from scripts.generate_telecom_fixture import generate
+from rev.app_store import decimal_value
 
-TEMP_ROOT = Path(__file__).resolve().parent / ".local/test-temp"
+TEMP_ROOT = Path(__file__).resolve().parent.parent / ".local/test-temp"
 TEMP_ROOT.mkdir(parents=True, exist_ok=True)
 
 

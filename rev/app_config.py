@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 
 from dotenv import dotenv_values
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parent.parent
 RELEASE = "0.6.0"
 BLOCKED = ("New revenue queries are unavailable. Your request is saved. "
            "Start a new request after service is available; "

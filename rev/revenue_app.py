@@ -22,11 +22,11 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.staticfiles import StaticFiles
 
-from app_config import BLOCKED, RELEASE, Settings
-from app_store import ACTIVE, Store, StoreError, fingerprint
-from answers import chart_spec, saved_results
-from report_query import QUERY_TIMEOUT_SECONDS
-from observability import Telemetry
+from rev.app_config import BLOCKED, RELEASE, Settings
+from rev.app_store import ACTIVE, Store, StoreError, fingerprint
+from rev.answers import chart_spec, saved_results
+from rev.report_query import QUERY_TIMEOUT_SECONDS
+from rev.observability import Telemetry
 
 log = logging.getLogger("revenue")
 COOKIE = "revenue_dev_session"
@@ -78,7 +78,7 @@ def create_app(settings: Settings, store: Store | None = None, *, runtime=None):
     telemetry = (runtime.telemetry if runtime is not None else None) or Telemetry(settings)
     verifier = None
     if settings.organization_identity:
-        from identity import IdentityVerifier
+        from rev.identity import IdentityVerifier
         verifier = IdentityVerifier(settings)
 
     @asynccontextmanager
@@ -232,7 +232,7 @@ def create_app(settings: Settings, store: Store | None = None, *, runtime=None):
 
     @app.get("/admin")
     def admin_page(session=Depends(content_admin)):
-        return FileResponse(Path(__file__).resolve().parent / "static/admin.html")
+        return FileResponse(Path(__file__).resolve().parent.parent / "static/admin.html")
 
     @app.get("/api/admin/content")
     def content_list(session=Depends(content_admin)):
@@ -517,7 +517,7 @@ def create_app(settings: Settings, store: Store | None = None, *, runtime=None):
         return StreamingResponse(generate(), media_type="text/event-stream",
                                  headers={"X-Accel-Buffering": "no"})
 
-    static = Path(__file__).resolve().parent / "static"
+    static = Path(__file__).resolve().parent.parent / "static"
     app.mount("/static", StaticFiles(directory=static), name="static")
 
     @app.get("/")
@@ -532,7 +532,7 @@ def configured_app():
     store = Store(settings.database_url, content_root=settings.content_path)
     runtime = None
     if settings.gateway is not None:
-        from revenue_agent import create_runtime
+        from rev.revenue_agent import create_runtime
 
         runtime = create_runtime(settings, store, settings.gateway.connection())
     return create_app(settings, store, runtime=runtime)

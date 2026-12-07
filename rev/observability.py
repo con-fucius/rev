@@ -7,7 +7,7 @@ from collections import Counter
 from contextlib import contextmanager
 from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
 
-from app_config import RELEASE
+from rev.app_config import RELEASE
 
 
 def trace_headers():

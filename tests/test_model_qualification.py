@@ -8,7 +8,7 @@ from agno.models.message import Message
 from agno.run.agent import RunOutput
 from agno.run.base import RunStatus
 
-from qualify_model import reporting_period, verify_output
+from scripts.qualify_model import reporting_period, verify_output
 
 
 def transcript():

@@ -3,8 +3,8 @@
 import unittest
 from pathlib import Path
 
-from app_config import GatewaySettings, Settings
-from test_business_context import test_directory
+from rev.app_config import GatewaySettings, Settings
+from tests.test_business_context import test_directory
 
 
 class ConfigurationTests(unittest.TestCase):
@@ -32,7 +32,7 @@ class ConfigurationTests(unittest.TestCase):
 
     def test_missing_canonical_config_never_falls_back_to_runtime_json(self):
         with self.assertRaisesRegex(ValueError, "PostgreSQL"):
-            Settings.from_env(Path(__file__).parent / ".local/absent-config.env", environ={})
+            Settings.from_env(Path(__file__).parent.parent / ".local/absent-config.env", environ={})
 
     def test_invalid_values_do_not_leak_through_errors(self):
         values = {"REVENUE_DATABASE_URL": "postgresql+psycopg://localhost/db",

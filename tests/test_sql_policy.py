@@ -2,8 +2,8 @@ import unittest
 import asyncio
 from datetime import datetime, timezone
 
-from sql_policy import QueryPolicy, QueryRejected
-from report_query import AnalysisPlan, prepare_analysis, call_query, ReportFailure
+from rev.sql_policy import QueryPolicy, QueryRejected
+from rev.report_query import AnalysisPlan, prepare_analysis, call_query, ReportFailure
 
 
 class QueryPolicyTests(unittest.TestCase):

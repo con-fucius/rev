@@ -10,7 +10,7 @@ One app image serves UI/API and execution. No direct Doris connection, separate 
 
 **0.6.0 final baseline: locally qualified, conditional internal UAT candidate. Production query execution is blocked.** MCP 0.6.1 can replay SQL after connection loss; the app cannot disable that behavior. Do not label production as UAT to bypass the gate. Actual internal identity, model/MCP, approved data, TLS and operational acceptance remain required.
 
-Linux amd64 image: `revenue-agent:0.6.0-80b671d0877e`, OCI index `sha256:80b671d0877ee1ce35e4f425110a12b5de75e92da55500906faa865a3a8c5c25`. Installed size is about 447 MiB; exported archive about 97 MiB. No model weights are downloaded. The baseline scope is frozen; earlier rc1/rc2 bundles remain available.
+Published Linux amd64 image: `revenue-agent:0.6.0-80b671d0877e`, OCI index `sha256:80b671d0877ee1ce35e4f425110a12b5de75e92da55500906faa865a3a8c5c25`. Installed size is about 447 MiB; exported archive about 97 MiB. No model weights are downloaded.
 
 ## Prerequisites
 
@@ -19,7 +19,7 @@ Linux amd64 image: `revenue-agent:0.6.0-80b671d0877e`, OCI index `sha256:80b671d
 - Reachable HTTPS LiteLLM model and MCP interfaces, separate scoped keys, registered Doris MCP, and a least-privilege Doris reader. No gateway admin/provider/Doris key belongs in the app. These are platform services, not assumed containers on this PC.
 - Approved business package, company identity contract, public signing keys and any private CAs. Platform owns interactive sign-in/logout, ingress, service provisioning and credentials.
 
-Provision or connect those services before deploying the app. Image pulls do not configure databases, permissions, MCP registration or identity. The ignored workstation Compose/helpers are not a platform deployment.
+Provision these services before deploying. The ignored workstation Compose/helpers are not a platform deployment.
 
 ## Configuration
 
@@ -176,20 +176,24 @@ Qualified development pins: Python 3.12 base (digest in Dockerfile), Agno 3.2.1,
 
 ## Verification and repository boundary
 
+Source layout: `rev/` contains the application, `static/` its UI, `content/` the synthetic seed, `tests/` the test suite, and `scripts/` development utilities. `manage.py` is the operator entry point. Private workstation provisioning, notes, generated data and evidence stay under ignored `.local/`.
+
+The published image predates this repository reorganization. Source builds use `rev.revenue_app:configured_app`; `python manage.py ...` commands are unchanged. The reorganized source passed the suites below, plus 22 actual-service clarification/content-publication checks.
+
 The final baseline passed **85 Python tests without skips, five JavaScript import tests and 25 Linux-image checks**. Image checks cover a real model→gateway→MCP→Doris 30-day report, independent Decimal values, migration, image restrictions, SIGTERM/restart without redispatch and PostgreSQL dump/restore. Browser checks cover Markdown/TXT import, exact persistence, activation/rollback and invalid-file draft preservation. Retained baseline evidence covers renamed-table binding, MoM/clarification/publication, chart/layout/exports, outages, active-query shutdown and control races. These are local synthetic checks, not internal acceptance. All 63 image distributions matched constraints with zero known Python advisories at qualification. The OS scan remains deferred after Docker Scout required sign-in.
 
 For source checks use Python 3.12 and a virtual environment; install `python -m pip install -r requirements-dev.txt`. Configure a **dedicated development PostgreSQL database** with `REVENUE_DATABASE_URL`; tests create/drop isolated schemas and require schema-creation permission. Run:
 
 ```bash
-python -m unittest discover -v
+python -m unittest discover -s tests -t . -v
 ruff check .
 node --check static/app.js
 node --check static/admin.js
-node --test test_supporting_import.cjs
+node --test tests/test_supporting_import.cjs
 ```
 
-Node is needed only for development checks. A skipped PostgreSQL test is not a passed integration. `qualify_model.py` is a development provider probe, not a complete system or internal acceptance test.
+Node is needed only for development checks. A skipped PostgreSQL test is not a passed integration. `python -m scripts.qualify_model` is a development provider probe, not a complete system or internal acceptance test. `python -m scripts.generate_telecom_fixture` writes reproducible synthetic data under `.local/fixtures/`; neither utility enters the app image.
 
-README is the only versioned documentation. Source, pins, synthetic content, fixture generator and tests belong in Git. Private configuration, working notes, workstation provisioning, generated data, evidence, backups, virtual environments and release archives remain ignored. Review explicit paths before staging; never commit secrets, resolved configuration or diagnostic logs.
+README is the only versioned documentation. Commit source, pins, synthetic content, utilities and tests. Keep private configuration, notes, generated data, evidence, backups, environments and release archives ignored. Review explicit paths before staging.
 
 Official references: [MCP 0.6.1](https://github.com/apache/doris-mcp-server/tree/0.6.1), [MCP 1.0.0](https://github.com/apache/doris-mcp-server/releases/tag/1.0.0), [Agno 3.2.1 source](https://github.com/agno-agi/agno/tree/v3.2.1), [session summaries](https://docs.agno.com/sessions/session-summaries), [LiteLLM deployment](https://docs.litellm.ai/docs/proxy/deploy), [Docker image loading](https://docs.docker.com/reference/cli/docker/image/load/) and [container security options](https://docs.docker.com/engine/containers/run/). Recorded behavior is qualified against pinned artifacts; moving documentation is not a substitute for integration testing.

@@ -4,9 +4,9 @@ import argparse
 import json
 from pathlib import Path
 
-from app_config import Settings
-from app_store import Store
-from business_context import load_package
+from rev.app_config import Settings
+from rev.app_store import Store
+from rev.business_context import load_package
 
 
 def main():
@@ -26,7 +26,7 @@ def main():
     if args.operation == "migrate":
         store.migrate()
         from agno.db.postgres import PostgresDb
-        from native_runtime import provision_native
+        from rev.native_runtime import provision_native
 
         native = PostgresDb(db_engine=store.engine, db_schema="public", create_schema=False)
         try:

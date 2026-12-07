@@ -19,9 +19,9 @@ from agno.run.agent import RunOutput
 from agno.run.base import RunStatus
 from dotenv import load_dotenv
 
-from business_context import last_complete_days
+from rev.business_context import last_complete_days
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parent.parent
 BASE_URL = "http://127.0.0.1:4000"
 
 

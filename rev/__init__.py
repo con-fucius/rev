@@ -1,0 +1,1 @@
+"""Revenue assistant application."""

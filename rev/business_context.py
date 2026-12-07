@@ -7,7 +7,7 @@ from datetime import date, timedelta
 from decimal import Decimal, ROUND_HALF_UP, localcontext
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent / "content/synthetic-telecom-ke"
+ROOT = Path(__file__).resolve().parent.parent / "content/synthetic-telecom-ke"
 
 
 def validate_package(package):

@@ -14,8 +14,8 @@ from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
 from uuid import UUID, uuid4
 
-from answers import MAX_ANALYSES, REFERENCE, bind_answer, format_cell, saved_results
-from business_context import deployment_contract, load_package, validate_package
+from rev.answers import MAX_ANALYSES, REFERENCE, bind_answer, format_cell, saved_results
+from rev.business_context import deployment_contract, load_package, validate_package
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from sqlalchemy import (
@@ -121,8 +121,7 @@ class Store:
     def migrate(self):
         """Explicit first migration; web startup must never run schema changes."""
         with self.engine.begin() as db:
-            if self.engine.dialect.name == "postgresql":
-                db.execute(text("SELECT pg_advisory_xact_lock(8150040501)"))
+            db.execute(text("SELECT pg_advisory_xact_lock(8150040501)"))
             metadata.create_all(db)
             version = db.execute(select(schema.c.version)).scalar_one_or_none()
             if version is None:

@@ -21,7 +21,7 @@ from agno.os.job_queue import (
 from agno.run.cancel import acancel_run
 from agno.run.concurrency import get_worker_ownership
 
-from app_store import StoreError
+from rev.app_store import StoreError
 
 log = logging.getLogger("revenue")
 

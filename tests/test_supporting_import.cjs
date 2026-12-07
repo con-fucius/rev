@@ -1,6 +1,6 @@
 "use strict";
 const {test} = require("node:test"), assert = require("node:assert/strict"), fs = require("node:fs"), vm = require("node:vm");
-const source = fs.readFileSync(`${__dirname}/static/admin.js`, "utf8");
+const source = fs.readFileSync(`${__dirname}/../static/admin.js`, "utf8");
 const start = source.indexOf("function supportingPackage("), end = source.indexOf("async function load()", start);
 const convert = vm.runInNewContext(source.slice(start,end) + ";supportingPackage", {TextDecoder,TextEncoder,Error});
 const packageText = JSON.stringify({context:{table:{name:"approved"}},reference_cases:{cases:[]},supporting_text:"Existing guidance"});

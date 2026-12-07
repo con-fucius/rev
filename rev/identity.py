@@ -8,7 +8,7 @@ import time
 
 import jwt
 
-from app_store import StoreError
+from rev.app_store import StoreError
 
 
 class IdentityVerifier:

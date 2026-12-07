@@ -10,7 +10,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parent.parent
 SERVICES = [
     ("mobile_money", "consumer_payments", "fee", "24000000.1250000"),
     ("mobile_money", "business_payments", "fee", "18000000.0000000"),
@@ -53,4 +53,6 @@ def generate(destination):
 
 
 if __name__ == "__main__":
-    print(json.dumps(generate(ROOT / "fixtures/telecom_ke.jsonl"), indent=2))
+    destination = ROOT / ".local/fixtures/telecom_ke.jsonl"
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    print(json.dumps(generate(destination), indent=2))

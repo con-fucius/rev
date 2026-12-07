@@ -17,14 +17,14 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, select, text
 
-from app_config import Settings
-from app_store import Store, StoreError, audit
-from business_context import load_package, schema_matches, validate_package
-from identity import IdentityVerifier
-from observability import Telemetry
-from report_query import AnalysisPlan, prepare_analysis
-from revenue_app import create_app
-from test_business_context import test_directory
+from rev.app_config import Settings
+from rev.app_store import Store, StoreError, audit
+from rev.business_context import load_package, schema_matches, validate_package
+from rev.identity import IdentityVerifier
+from rev.observability import Telemetry
+from rev.report_query import AnalysisPlan, prepare_analysis
+from rev.revenue_app import create_app
+from tests.test_business_context import test_directory
 
 
 class ReleaseContracts(unittest.TestCase):

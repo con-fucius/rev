@@ -16,14 +16,6 @@ __pycache__/
 /Homestretch*.txt
 /Homestretch*.docx
 
-# Workstation provisioning/drills depend on private, prepared local state.
-/compose.dev.yaml
-/dev_database.py
-/local_gateway.py
-/qualify_gateway.py
-/verify_local_persistence.py
-/fixtures/
-
 # Deployment secrets, generated data, logs and release artifacts.
 *.pem
 *.key

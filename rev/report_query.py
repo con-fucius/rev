@@ -13,9 +13,9 @@ import sqlglot
 from sqlglot import exp
 from pydantic import BaseModel, ConfigDict, Field
 
-from business_context import data_contract, load_context
-from sql_policy import QueryPolicy, QueryRejected
-from observability import trace_headers
+from rev.business_context import data_contract, load_context
+from rev.sql_policy import QueryPolicy, QueryRejected
+from rev.observability import trace_headers
 
 # Qualified local MCP0.6.1 contract. Internal deployments must qualify their own limits.
 DATABASE_TIMEOUT_SECONDS = 10
@@ -299,5 +299,3 @@ async def call_query(sql: str, *, max_rows: int, gateway_url: str, server_id: st
     except (ValueError, TypeError, KeyError, AttributeError, InvalidOperation):
         raise ReportFailure("invalid_result", uncertain=True) from None
     return rows
-
-

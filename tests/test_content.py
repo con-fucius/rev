@@ -8,11 +8,11 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, select, text, update
 
-from app_config import Settings
-from app_store import Store, StoreError, audit, content_versions
-from business_context import load_package, validate_package
-from report_query import AnalysisPlan, prepare_analysis
-from revenue_app import create_app
+from rev.app_config import Settings
+from rev.app_store import Store, StoreError, audit, content_versions
+from rev.business_context import load_package, validate_package
+from rev.report_query import AnalysisPlan, prepare_analysis
+from rev.revenue_app import create_app
 
 
 class ContentValidation(unittest.TestCase):

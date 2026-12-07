@@ -1,7 +1,7 @@
 """Local answer/provenance validation; no inference service is simulated."""
 import unittest
 
-from answers import bind_answer, chart_spec, result_view
+from rev.answers import bind_answer, chart_spec, result_view
 
 
 def result(**changes):

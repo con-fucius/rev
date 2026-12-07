@@ -11,11 +11,11 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, select, text, update
 
-from app_config import Settings
-from app_store import Store, StoreError, audit, controls, conversations, runs, sessions, now
-from revenue_app import create_app
+from rev.app_config import Settings
+from rev.app_store import Store, StoreError, audit, controls, conversations, runs, sessions, now
+from rev.revenue_app import create_app
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parent.parent
 
 
 class PostgreSQLIntegration(unittest.TestCase):
@@ -283,7 +283,7 @@ class PostgreSQLIntegration(unittest.TestCase):
 
     def test_conversation_configuration_requires_a_usable_query_budget(self):
         from dataclasses import replace
-        from revenue_agent import create_runtime
+        from rev.revenue_agent import create_runtime
 
         with self.assertRaisesRegex(ValueError, "40-second query envelope"):
             create_runtime(replace(self.settings, turn_timeout_seconds=39), self.store, {})
@@ -416,7 +416,7 @@ class PostgreSQLIntegration(unittest.TestCase):
 
     def test_native_queued_cancellation_is_durable_private_and_does_not_dispatch(self):
         from agno.db.postgres import PostgresDb
-        from native_runtime import NativeRuntime, RevenueAgent, provision_native
+        from rev.native_runtime import NativeRuntime, RevenueAgent, provision_native
 
         # Real native PostgreSQL queue/persistence. The worker is deliberately
         # not started: cancelling unclaimed work requires no inference provider.
@@ -448,7 +448,7 @@ class PostgreSQLIntegration(unittest.TestCase):
     def test_native_unavailable_dependencies_reject_before_inference_and_keep_clarification(self):
         from agno.db.postgres import PostgresDb
         from agno.exceptions import RunCancelledException
-        from native_runtime import NativeRuntime, RevenueAgent, provision_native
+        from rev.native_runtime import NativeRuntime, RevenueAgent, provision_native
 
         database = PostgresDb(db_engine=self.store.engine, db_schema=self.schema_name, create_schema=False)
         provision_native(database)
@@ -599,7 +599,7 @@ class PostgreSQLIntegration(unittest.TestCase):
         self.store.save_result(self.owner, run["id"], self.result(complete=False))
         self.assertEqual(self.client.get(f"/api/runs/{run['id']}/daily-series").status_code, 409)
         token, _ = self.store.new_session("different-owner", 3600)
-        from revenue_app import COOKIE
+        from rev.revenue_app import COOKIE
         self.client.cookies.clear()
         self.client.cookies.set(COOKIE, token)
         self.assertEqual(self.client.get(f"/api/runs/{run['id']}/daily-series").status_code, 404)
