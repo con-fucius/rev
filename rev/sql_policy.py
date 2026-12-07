@@ -44,7 +44,7 @@ class QueryPolicy:
         allowed_functions = {"SUM", "COUNT", "AVG", "MIN", "MAX", "COALESCE", "NULLIF", "ROUND",
                              "CAST", "ROW_NUMBER", "RANK", "DENSE_RANK", "LAG", "LEAD", "ABS",
                              "AND", "OR", "NOT", "CASE", "IF", "DATE_TRUNC", "TIMESTAMP_TRUNC",
-                             "DATE_FORMAT", "TIME_TO_STR", "YEAR", "MONTH", "DAY", "EXTRACT",
+                             "DATE_FORMAT", "TIME_TO_STR", "STR_TO_DATE", "STR_TO_TIME", "LENGTH", "YEAR", "MONTH", "DAY", "EXTRACT",
                              "DATE_ADD", "DATE_SUB", "DATEDIFF", "DATE_DIFF", "TIMESTAMP_DIFF", "UNIX_TIMESTAMP", "NOW"}
         for node in tree.walk():
             if isinstance(node, exp.Cast) and node.to.this in (exp.DataType.Type.FLOAT, exp.DataType.Type.DOUBLE):

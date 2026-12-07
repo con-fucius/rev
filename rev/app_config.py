@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 from dotenv import dotenv_values
 
 ROOT = Path(__file__).resolve().parent.parent
-RELEASE = "0.7.0"
+RELEASE = "0.8.0"
 BLOCKED = ("New revenue queries are unavailable. Your request is saved. "
            "Start a new request after service is available; "
            "this request will not run automatically.")
@@ -52,6 +52,7 @@ class GatewaySettings:
     reasoning_effort: str | None = None
     max_input_tokens: int = 0
     max_input_bytes: int = 0
+    model_url: str = ""
 
     def __post_init__(self):
         url = urlsplit(self.gateway_url)
@@ -59,6 +60,12 @@ class GatewaySettings:
                 or url.path not in ("", "/") or url.query or url.fragment
                 or (url.scheme == "http" and url.hostname not in ("localhost", "127.0.0.1", "::1"))):
             raise ValueError("A trusted HTTPS gateway or development loopback URL is required")
+        if self.model_url:
+            model = urlsplit(self.model_url)
+            if (model.scheme not in ("http", "https") or not model.hostname or model.username or model.password
+                    or model.query or model.fragment or model.path.rstrip("/") and not model.path.rstrip("/").endswith("/v1")
+                    or model.scheme == "http" and model.hostname not in ("localhost", "127.0.0.1", "::1")):
+                raise ValueError("Model URL requires trusted HTTPS (or development loopback) and an API base ending /v1 or a root URL")
         if (not self.model_alias or len(self.model_alias) > 200 or any(c.isspace() for c in self.model_alias)
                 or not self.mcp_server_id or len(self.mcp_server_id) > 200
                 or any(c not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-." for c in self.mcp_server_id)):
@@ -75,12 +82,18 @@ class GatewaySettings:
                 or bool(self.max_input_tokens) != bool(self.max_input_bytes)):
             raise ValueError("Invalid qualified model input limits")
 
+    @property
+    def model_base_url(self):
+        base = (self.model_url or self.gateway_url).rstrip("/")
+        return base if base.endswith("/v1") else base + "/v1"
+
     def connection(self):
         # Deliberate private runtime input; never log or return this mapping through HTTP.
         return {"gateway_url": self.gateway_url, "model_alias": self.model_alias,
                 "mcp_server_id": self.mcp_server_id, "model_key": self.model_key, "mcp_key": self.mcp_key,
                 "max_output_tokens": self.max_output_tokens, "reasoning_effort": self.reasoning_effort,
-                "max_input_tokens": self.max_input_tokens, "max_input_bytes": self.max_input_bytes}
+                "max_input_tokens": self.max_input_tokens, "max_input_bytes": self.max_input_bytes,
+                "model_url": self.model_url}
 
 
 @dataclass(frozen=True)
@@ -190,6 +203,7 @@ class Settings:
                 reasoning_effort=values.get("REVENUE_MODEL_REASONING_EFFORT") or None,
                 max_input_tokens=integer(values,"REVENUE_MODEL_MAX_INPUT_TOKENS","0"),
                 max_input_bytes=integer(values,"REVENUE_MODEL_MAX_INPUT_BYTES","0"),
+                model_url=values.get("REVENUE_MODEL_URL", ""),
             )
         return cls(
             database_url=values.get("REVENUE_DATABASE_URL", ""),

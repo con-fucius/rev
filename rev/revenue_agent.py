@@ -37,8 +37,9 @@ def create_runtime(settings, store, config):
     if settings.turn_timeout_seconds < QUERY_TIMEOUT_SECONDS:
         raise ValueError("The interactive budget must allow the qualified 40-second query envelope")
     gateway = GatewaySettings(**config)
-    if settings.environment != "development" and not config["gateway_url"].startswith("https://"):
-        raise ValueError("Internal gateway requires validated HTTPS")
+    if settings.environment != "development" and any(not url.startswith("https://") for url in (
+            gateway.gateway_url, gateway.model_base_url)):
+        raise ValueError("Internal model and MCP gateway require validated HTTPS")
     database = PostgresDb(db_engine=store.engine, db_schema=store.schema_name, create_schema=False)
     telemetry = Telemetry(settings)
     async def propagate(request):
@@ -229,7 +230,7 @@ def create_runtime(settings, store, config):
         binding, load = data_contract(context)
         table = context["table"]
         schema = {key:value for key,value in context.items() if key in ("grain","columns","metric","periods")}
-        schema.update(binding=binding,load=load)
+        schema.update(binding=binding,load=load,date_encoding=context.get("date_encoding", "date"))
         previous = await asyncio.to_thread(store.previous_results, run_context.user_id, row)
         today = datetime.now(timezone(timedelta(hours=3))).date()
         return (
@@ -238,6 +239,8 @@ def create_runtime(settings, store, config):
             "MoM, any two months/periods, YoY within available data, service/payment/subtype breakdowns, contribution, "
             "rankings, comparisons and trends are legitimate revenue queries. Use CTEs, CASE/IF and window functions as needed. "
             "Combine related measures in one query where practical. "
+            "For a requested compact flash summary, use short metric lines and parenthesised comparisons only when supported by saved results. "
+            "Use the same query/reply flow; do not invent flash KPIs or issue queries merely to decorate an answer. "
             "Only add comparison periods when requested. A comparison chart for a service breakdown compares services "
             "within the requested period; it does not imply YoY or MoM. Never add a baseline period merely to draw a chart. "
             "For MoM/YoY include baseline revenue, current revenue, absolute change in KES and percentage change, "
@@ -266,6 +269,8 @@ def create_runtime(settings, store, config):
             "Use kind decimal/unit KES for money, decimal/unit percent for percentages, integer/count for counts. "
             "For an overall daily trend use revenue_date and net_revenue aliases. Do not apply a preview LIMIT to intermediate aggregates. "
             "Declare every requested reporting period, start-inclusive/end-exclusive, even when using multiple CTEs. "
+            "The app normalizes the bound reporting-date column to SQL DATE in its scoped source, including configured YYYYMMDD integers. "
+            "Write date predicates and date functions against that DATE value, not integer date keys. "
             "The server restricts every physical table scan to those periods, applies row/byte/deadline limits, and validates names/types. "
             "You may correct a validation rejection BEFORE execution. Never repeat a dispatched query. "
             "Prefer one query for related measures; at most three DISTINCT necessary queries can execute sequentially in this turn. "
@@ -311,11 +316,11 @@ def create_runtime(settings, store, config):
             raise QualificationError("model_limits","explicit_input_limits_required")
         retried = False
         async with httpx.AsyncClient(trust_env=False, timeout=10, follow_redirects=False,verify=settings.http_verify(),event_hooks={"request":[propagate]}) as client:
-            async def discover(stage, path, key, params=None):
+            async def discover(stage, path, key, params=None, *, base_url=None):
                 nonlocal retried
                 while True:
                     try:
-                        response = await client.get(config["gateway_url"].rstrip("/") + path,
+                        response = await client.get((base_url or gateway.gateway_url).rstrip("/") + path,
                             headers={"Authorization": "Bearer " + key}, params=params)
                     except (httpx.TimeoutException, httpx.ConnectError) as error:
                         if retried:
@@ -337,7 +342,7 @@ def create_runtime(settings, store, config):
                     await asyncio.sleep(.25)
 
             with runtime.check_surface("model_route"):
-                models = await discover("model_discovery", "/v1/models", config["model_key"])
+                models = await discover("model_discovery", "/models", config["model_key"], base_url=gateway.model_base_url)
                 if config["model_alias"] not in {m["id"] for m in models.get("data", [])}:
                     raise QualificationError("model_discovery", "invalid_contract")
             with runtime.check_surface("mcp_route"):
@@ -387,7 +392,7 @@ def create_runtime(settings, store, config):
         model_options["reasoning_effort"] = gateway.reasoning_effort
     agent = RevenueAgent(ledger=store, turn_timeout_seconds=settings.turn_timeout_seconds,
         id="revenue-conversation", db=database, model=DeadlineModel(id=config["model_alias"],
-        api_key=config["model_key"], base_url=config["gateway_url"].rstrip("/") + "/v1",
+        api_key=config["model_key"], base_url=gateway.model_base_url,
         max_retries=0, retries=0, timeout=60, http_client=transport, **model_options),
         tools=[query_revenue, clarify_report, reply], instructions=instructions,
         tool_choice="required", tool_call_limit=8, add_history_to_context=True,

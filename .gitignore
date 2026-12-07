@@ -4,6 +4,7 @@
 .e.v.
 .env.*
 !.env.example
+!.env.services.example
 .e.v.*
 .local/
 __pycache__/
@@ -16,6 +17,7 @@ __pycache__/
 !/README.md
 /Homestretch*.txt
 /Homestretch*.docx
+/EXTERNAL/
 
 # Deployment secrets, generated data, logs and release artifacts.
 *.pem

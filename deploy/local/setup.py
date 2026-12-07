@@ -29,7 +29,10 @@ class SetupError(ValueError):
 def write(name, value):
     path = STATE / name
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(value, encoding='utf-8')
+    if isinstance(value, bytes):
+        path.write_bytes(value)
+    else:
+        path.write_text(value, encoding='utf-8')
     path.chmod(0o600)
 
 
@@ -46,9 +49,37 @@ def prepare():
     from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
     import certifi
 
+    services = os.getenv('REVENUE_LOCAL_MODE', 'demo') == 'services'
+    if services:
+        required = ('REVENUE_MODEL_URL', 'REVENUE_MODEL_ALIAS', 'REVENUE_MODEL_KEY',
+                    'REVENUE_MODEL_MAX_INPUT_TOKENS', 'REVENUE_MODEL_MAX_INPUT_BYTES',
+                    'REVENUE_MODEL_MAX_OUTPUT_TOKENS', 'REVENUE_MCP_URL')
+        missing = [name for name in required if not os.getenv(name)]
+        if missing:
+            raise SetupError('Set these existing-service values in .env: '+', '.join(missing))
+        upstream = urlsplit(os.environ['REVENUE_MCP_URL'])
+        allow_http = os.getenv('REVENUE_MCP_ALLOW_HTTP', '0')
+        if allow_http not in ('0', '1'):
+            raise SetupError('REVENUE_MCP_ALLOW_HTTP must be0 or1')
+        if (not upstream.hostname or upstream.username or upstream.password or upstream.query or upstream.fragment
+                or upstream.scheme not in ('http', 'https') or upstream.scheme == 'http'
+                and upstream.hostname not in ('localhost', '127.0.0.1', '::1', 'host.docker.internal') and allow_http != '1'):
+            raise SetupError('Remote MCP requires HTTPS, or explicit REVENUE_MCP_ALLOW_HTTP=1 for an approved private qualification network')
+        auth, token = os.getenv('REVENUE_MCP_AUTH', 'bearer_token'), os.getenv('REVENUE_MCP_TOKEN', '')
+        transport = os.getenv('REVENUE_MCP_TRANSPORT', 'http')
+        if transport not in ('http', 'sse') or auth not in ('none', 'bearer_token'):
+            raise SetupError('Qualify other MCP auth/transports first; supported: http/sse and none/bearer_token')
+        if (auth == 'bearer_token' and (len(token) < 20 or any(c.isspace() for c in token))
+                or auth == 'none' and token):
+            raise SetupError('Set a bare MCP bearer token of at least20 characters, or explicit none auth with no token')
+        from rev.business_context import load_package
+        try:
+            load_package(Path('/approved-content'))
+        except (OSError, ValueError, KeyError):
+            raise SetupError('Place a validated approved package in .local/approved-content: context.json, reference_cases.json, manifest.json') from None
     key = os.getenv('GEMINI_API_KEY', '')
     model = os.getenv('GEMINI_MODEL', 'gemini-3.5-flash-lite')
-    if not key or key.startswith('replace-') or not model.startswith('gemini-'):
+    if not services and (not key or key.startswith('replace-') or not model.startswith('gemini-')):
         raise SetupError('Set GEMINI_API_KEY and GEMINI_MODEL in the root .env file')
     private = STATE / 'setup/private.json'
     if private.exists():
@@ -94,12 +125,13 @@ def prepare():
         extra += raw.decode('ascii')+'\n'
     bundle = certifi.contents()+'\n'+(STATE/'gateway/local-ca.pem').read_text()+'\n'+extra
     write('app/ca.pem', bundle)
+    (STATE/'app/ca.pem').chmod(0o644)
     write('gateway/ca.pem', bundle)
     write('setup/ca.pem', bundle)
     (STATE/'app/ca.pem').chmod(0o644)
     env('postgres/service.env', {'POSTGRES_PASSWORD': values['postgres']})
     env('gateway/service.env', {'DATABASE_URL': f"postgresql://rev_gateway:{values['gateway_db']}@postgres:5432/rev_gateway",
-        'LITELLM_MASTER_KEY': values['master'], 'GEMINI_API_KEY': key})
+        'LITELLM_MASTER_KEY': values['master'], **({'GEMINI_API_KEY': key} if not services else {})})
     document = {'model_list': [{'model_name': 'revenue-primary', 'litellm_params': {
         'model': 'gemini/'+model, 'api_key': 'os.environ/GEMINI_API_KEY', 'max_retries': 0}}],
         'litellm_settings': {'drop_params': False, 'num_retries': 0, 'turn_off_message_logging': True,
@@ -108,6 +140,8 @@ def prepare():
             'master_key': 'os.environ/LITELLM_MASTER_KEY', 'database_url': 'os.environ/DATABASE_URL',
             'disable_prisma_schema_update': False, 'disable_spend_logs': True, 'disable_error_logs': True,
             'store_model_in_db': False, 'trusted_proxy_ranges': []}, 'mcp_servers': {}}
+    if services:
+        document['model_list'] = []
     endpoint = os.getenv('REVENUE_OTLP_ENDPOINT', '')
     if endpoint:
         document['litellm_settings']['callbacks'].append('gateway_telemetry.callback')
@@ -119,13 +153,18 @@ def prepare():
             if os.getenv('REVENUE_OTLP_AUTH'):
                 output.write('REVENUE_OTLP_AUTH='+os.environ['REVENUE_OTLP_AUTH']+'\n')
     write('gateway/config.yaml', yaml.safe_dump(document, sort_keys=False))
-    env('mcp/service.env', {'DORIS_HOST': 'doris', 'DORIS_PORT': 9030, 'DORIS_USER': 'revenue_reader',
+    if not services:
+        env('mcp/service.env', {'DORIS_HOST': 'doris', 'DORIS_PORT': 9030, 'DORIS_USER': 'revenue_reader',
         'DORIS_PASSWORD': values['reader'], 'DORIS_DATABASE': 'revenue_dev', 'DORIS_FE_HTTP_PORT': 8030,
         'ENABLE_TOKEN_AUTH': 'true', 'ENABLE_JWT_AUTH': 'false', 'ENABLE_OAUTH_AUTH': 'false',
         'AUTH_TYPE': 'token', 'TOKEN_REV': values['mcp'], 'TOKEN_REV_EXPIRES_HOURS': 720,
         'TOKEN_FILE_PATH': '/app/data/tokens.json', 'ENABLE_HTTP_TOKEN_MANAGEMENT': 'false',
         'ENABLE_QUERY_CACHE': 'false', 'ENABLE_SECURITY_CHECK': 'true', 'MAX_RESULT_ROWS': 1001,
-        'QUERY_TIMEOUT': 10, 'LOG_LEVEL': 'ERROR'})
+            'QUERY_TIMEOUT': 10, 'LOG_LEVEL': 'ERROR'})
+    registration = {'url': os.environ['REVENUE_MCP_URL'] if services else 'http://doris-mcp:3000/mcp',
+        'transport': transport if services else 'http', 'auth_type': auth if services else 'bearer_token',
+        'credentials': {'auth_value': token if services else values['mcp']} if not services or auth != 'none' else None}
+    write('setup/registration.json', json.dumps({'services': services, **registration}))
     port = int(os.getenv('REVENUE_LOCAL_PORT', '8080'))
     if not 1024 <= port <= 65535:
         raise SetupError('REVENUE_LOCAL_PORT must be 1024–65535')
@@ -140,6 +179,16 @@ def prepare():
         'REVENUE_MODEL_MAX_INPUT_BYTES': 64000, 'REVENUE_MODEL_MAX_OUTPUT_TOKENS': 6000,
         'REVENUE_MODEL_REASONING_EFFORT': 'medium', 'REVENUE_METRICS_KEY': values['metrics'],
         'REVENUE_INTERNAL_HOSTS': 'app'}
+    if services:
+        for name in ('REVENUE_MODEL_URL', 'REVENUE_MODEL_ALIAS', 'REVENUE_MODEL_KEY',
+                     'REVENUE_MODEL_MAX_INPUT_TOKENS', 'REVENUE_MODEL_MAX_INPUT_BYTES',
+                     'REVENUE_MODEL_MAX_OUTPUT_TOKENS'):
+            settings[name] = os.environ[name]
+        settings['REVENUE_MODEL_REASONING_EFFORT'] = os.getenv('REVENUE_MODEL_REASONING_EFFORT', '')
+        settings['REVENUE_CONTENT_PATH'] = '/run/rev/content'
+        for name in ('context.json', 'reference_cases.json', 'manifest.json'):
+            write('app/content/'+name, (Path('/approved-content')/name).read_bytes())
+            (STATE/'app/content'/name).chmod(0o644)
     routes = [line.split() for line in Path('/proc/net/route').read_text().splitlines()[1:]]
     gateway = next(route[2] for route in routes if route[1] == '00000000')
     settings['REVENUE_DEV_PROXY_IP'] = socket.inet_ntoa(struct.pack('<L', int(gateway, 16)))
@@ -152,6 +201,9 @@ def prepare():
     write('app/login-key.txt', values['login']+'\n')
     write('setup/app-metrics.key', values['metrics'])
     write('setup/gateway-metrics.key', values['gateway_metrics_key'])
+    if services:
+        print('Prepared local app/MCP gateway/PostgreSQL. Existing model/MCP/data services are not modified.')
+        return
     write('doris/client.cnf', '[client]\npassword='+values['root']+'\n')
     write('doris/password.sql', "SET PASSWORD FOR 'root'@'%' = PASSWORD('"+values['root']+"');\n")
     spec = importlib.util.spec_from_file_location('fixture', '/fixture.py')
@@ -191,6 +243,25 @@ def database():
     print('Prepared dedicated application and gateway databases.')
 
 
+def register(client, server_id, registration, *, update, name='rev_doris', tools=('exec_query',)):
+    response = client.get('/v1/mcp/server')
+    response.raise_for_status()
+    existing = [server for server in response.json() if server['server_id'] == server_id]
+    payload = {'server_id': server_id, 'server_name': name, 'alias': name,
+               **registration, 'allowed_tools': list(tools), 'allow_all_keys': False}
+    if not existing or update:
+        if existing and (len(existing) != 1 or existing[0]['server_name'] != name):
+            raise SetupError('Refusing to replace an MCP registration not owned by this local setup')
+        response = client.request('PUT' if existing else 'POST', '/v1/mcp/server', json=payload)
+        response.raise_for_status()
+        existing = [response.json()]
+    server = existing[0]
+    if (len(existing) != 1 or server['server_id'] != server_id
+            or any(server[key] != registration[key] for key in ('url', 'transport', 'auth_type'))
+            or set(server['allowed_tools']) != set(tools) or server['allow_all_keys'] is not False):
+        raise SetupError('Existing MCP registration differs from the approved local contract')
+
+
 def connect():
     from dotenv import dotenv_values
     from agno.db.postgres import PostgresDb
@@ -198,31 +269,19 @@ def connect():
     from rev.app_store import Store
     from rev.native_runtime import provision_native
     values = json.loads((STATE/'setup/private.json').read_text())
+    registration = json.loads((STATE/'setup/registration.json').read_text())
+    services = registration.pop('services')
     import ssl
     verify = ssl.create_default_context(cafile=str(STATE/'setup/ca.pem'))
     with httpx.Client(base_url='https://gateway:4000', verify=verify, trust_env=False, timeout=45,
                       headers={'Authorization': 'Bearer '+values['master']}) as client:
-        # Server/key identities are stable across restarts. Existing registration is verified.
-        response = client.get('/v1/mcp/server')
-        response.raise_for_status()
-        existing = [server for server in response.json() if server['server_id'] == values['server_id']]
-        if not existing:
-            response = client.post('/v1/mcp/server', json={'server_id': values['server_id'], 'server_name': 'rev_doris',
-                'alias': 'rev_doris', 'url': 'http://doris-mcp:3000/mcp', 'transport': 'http',
-                'auth_type': 'bearer_token', 'credentials': {'auth_value': values['mcp']},
-                'allowed_tools': ['exec_query'], 'allow_all_keys': False})
-            response.raise_for_status()
-            existing = [response.json()]
-        server = existing[0]
-        if (len(existing) != 1 or server['server_id'] != values['server_id']
-                or server['url'] != 'http://doris-mcp:3000/mcp' or server['transport'] != 'http'
-                or server['auth_type'] != 'bearer_token' or server['allowed_tools'] != ['exec_query']
-                or server['allow_all_keys'] is not False):
-            raise SetupError('Existing MCP registration differs from the approved local contract')
+        register(client, values['server_id'], registration, update=services)
         for key, models, routes, servers in (
             (values['model_key'], ['revenue-primary'], ['/v1/models', '/v1/chat/completions', '/chat/completions'], []),
             (values['mcp_key'], [], ['/mcp-rest/tools/list', '/mcp-rest/tools/call'], [values['server_id']]),
             (values['gateway_metrics_key'], [], ['/metrics'], [])):
+            if services and models:
+                continue
             metrics = routes == ['/metrics']
             probe = '/metrics/' if metrics else '/mcp-rest/tools/list' if servers else '/v1/models'
             params = {'server_id': values['server_id']} if servers else {}
@@ -247,7 +306,8 @@ def connect():
             raise SetupError('Approved MCP tool contract failed')
     os.environ.update({k: v for k, v in dotenv_values(STATE/'app/service.env', interpolate=False).items() if v is not None})
     settings = Settings.from_env()
-    store = Store(settings.database_url)
+    # This runs in the operator container, whose mounted content path is /state/app/content.
+    store = Store(settings.database_url, content_root=STATE/'app/content' if services else None)
     try:
         store.migrate()
         provision_native(PostgresDb(db_engine=store.engine, db_schema='public', create_schema=False))
@@ -255,6 +315,78 @@ def connect():
     finally:
         store.engine.dispose()
     print('Gateway registration, scoped tools and persistent app storage prepared.')
+
+
+
+def metadata():
+    """Operator inspection of the active table; no SQL, target or tool overrides."""
+    import ssl
+    from dotenv import dotenv_values
+    from rev.app_config import Settings
+    from rev.app_store import Store
+    from rev.business_context import schema_matches
+    registration = json.loads((STATE/'setup/registration.json').read_text())
+    services = registration.pop('services')
+    os.environ.update({k: v for k, v in dotenv_values(STATE/'app/service.env', interpolate=False).items() if v is not None})
+    settings = Settings.from_env()
+    store = Store(settings.database_url, content_root=STATE/'app/content' if services else None)
+    try:
+        content = store.content()
+    finally:
+        store.engine.dispose()
+    context = content['package']['context']
+    table = context['table']
+    arguments = dict(table_name=table['name'], db_name=table['database'], catalog_name=table['catalog'])
+    tools = ('get_table_schema', 'get_table_comment', 'get_table_column_comments')
+    values = json.loads((STATE/'setup/private.json').read_text())
+    if 'metadata_id' not in values:
+        values.update(metadata_id=str(uuid4()), metadata_key='sk-'+secrets.token_hex(32))
+        write('setup/private.json', json.dumps(values))
+    verify = ssl.create_default_context(cafile=str(STATE/'setup/ca.pem'))
+    with httpx.Client(base_url='https://gateway:4000', verify=verify, trust_env=False, timeout=15,
+                     headers={'Authorization': 'Bearer '+values['master']}) as client:
+        register(client, values['metadata_id'], registration, update=True, name='rev_doris_metadata', tools=tools)
+        headers = {'Authorization': 'Bearer '+values['metadata_key']}
+        probe = client.get('/mcp-rest/tools/list', params={'server_id': values['metadata_id']}, headers=headers)
+        if probe.status_code == 401:
+            client.post('/key/generate', json={'key': values['metadata_key'], 'models': [],
+                'allowed_routes': ['/mcp-rest/tools/list', '/mcp-rest/tools/call'],
+                'object_permission': {'mcp_servers': [values['metadata_id']]}}).raise_for_status()
+        else:
+            probe.raise_for_status()
+        probe = client.get('/mcp-rest/tools/list', params={'server_id': values['metadata_id']}, headers=headers)
+        probe.raise_for_status()
+        discovered = probe.json().get('tools', [])
+        if len(discovered) != len(tools) or any(not any(t['name'].endswith(name) for t in discovered) for name in tools):
+            raise SetupError('Metadata discovery differs from the three approved tools')
+        results = {}
+        for operation in tools:
+            with client.stream('POST', '/mcp-rest/tools/call', headers=headers,
+                    json={'server_id': values['metadata_id'], 'name': operation, 'arguments': arguments}) as response:
+                response.raise_for_status()
+                raw = bytearray()
+                for chunk in response.iter_bytes(16384):
+                    raw.extend(chunk)
+                    if len(raw) > 512000:
+                        raise SetupError('Metadata response exceeded the bounded response size')
+            envelope = json.loads(raw)
+            if envelope.get('isError') or len(envelope['content']) != 1 or envelope['content'][0]['type'] != 'text':
+                raise SetupError('Metadata gateway response differs from the qualified contract')
+            result = json.loads(envelope['content'][0]['text'])
+            value = result.get('result')
+            valid = result.get('success') is True
+            if operation == 'get_table_schema':
+                valid = valid and isinstance(value, list) and all(isinstance(v, dict) for v in value) and schema_matches(
+                    context['columns'], [{'Field': v.get('column_name'), 'Type': v.get('data_type')} for v in value])
+            elif operation == 'get_table_column_comments':
+                valid = valid and isinstance(value, dict) and context['columns'].keys() <= value.keys() and all(isinstance(v, str) for v in value.values())
+            else:
+                valid = valid and isinstance(value, str)
+            results[operation] = {'passed': valid, 'response': result}
+            print(operation+': '+('passed' if valid else 'failed'))
+        write('setup/metadata-qualification.json', json.dumps({'content_version': content['version'], 'scope': table, 'checks': results}, indent=2))
+        if not all(r['passed'] for r in results.values()):
+            raise SetupError('Metadata checks failed; financial execution is unchanged. Inspect protected setup evidence.')
 
 
 def status():
@@ -267,7 +399,7 @@ def status():
             try:
                 response = client.get('http://app:8080/health/ready')
                 if response.status_code == 200 and response.json().get('query_status') == 'available':
-                    print('Open '+origin+'. Sign-in key: .local/demo/app/login-key.txt. No key printed.')
+                    print('Open '+origin+'. Sign-in key: .local/'+('services' if values.get('REVENUE_MODEL_URL') else 'demo')+'/app/login-key.txt. No key printed.')
                     return
             except (httpx.HTTPError, ValueError):
                 pass
@@ -277,7 +409,7 @@ def status():
 
 def main():
     logging.disable(logging.CRITICAL)
-    operations = {'prepare': prepare, 'database': database, 'connect': connect, 'status': status}
+    operations = {'prepare': prepare, 'database': database, 'connect': connect, 'status': status, 'metadata': metadata}
     try:
         operations[sys.argv[1]]()
     except SetupError as error:

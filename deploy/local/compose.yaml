@@ -5,7 +5,7 @@ x-setup: &setup
   entrypoint: [python, /operator/setup.py]
   volumes:
     - ./setup.py:/operator/setup.py:ro
-    - ../../.local/demo:/state
+    - ${REVENUE_LOCAL_STATE:-../../.local/demo}:/state
   cap_drop: [ALL]
   security_opt: [no-new-privileges:true]
   read_only: true
@@ -23,7 +23,7 @@ services:
       - ./setup.py:/operator/setup.py:ro
       - ../../scripts/generate_telecom_fixture.py:/fixture.py:ro
       - ../observability/gateway_telemetry.py:/gateway_telemetry.py:ro
-      - ../../.local/demo:/state
+      - ${REVENUE_LOCAL_STATE:-../../.local/demo}:/state
       - ../../.local/trust:/extra-trust:ro
   status:
     <<: *setup
@@ -31,11 +31,15 @@ services:
     command: [status]
     volumes:
       - ./setup.py:/operator/setup.py:ro
-      - ../../.local/demo/app:/state/app:ro
+      - ${REVENUE_LOCAL_STATE:-../../.local/demo}/app:/state/app:ro
+  metadata-check:
+    <<: *setup
+    profiles: [operator]
+    command: [metadata]
   postgres:
     image: postgres@sha256:f4610795587492cd4fb887c2dc3de301b813278bb6f616992061141b5f15ac36
     env_file:
-      - path: ../../.local/demo/postgres/service.env
+      - path: ${REVENUE_LOCAL_STATE:-../../.local/demo}/postgres/service.env
         required: false
         format: raw
     volumes: [postgres:/var/lib/postgresql/data]
@@ -87,7 +91,7 @@ services:
           mysql -h doris -P9030 -u root </setup/password.sql >/dev/null 2>&1;
         fi;
         mysql --defaults-extra-file=/setup/client.cnf -h doris -P9030 -u root </setup/data.sql >/dev/null 2>&1
-    volumes: [../../.local/demo/doris:/setup:ro]
+    volumes: ["${REVENUE_LOCAL_STATE:-../../.local/demo}/doris:/setup:ro"]
     networks: [data]
     depends_on:
       doris: {condition: service_healthy}
@@ -100,7 +104,7 @@ services:
     build: ./mcp
     init: true
     env_file:
-      - path: ../../.local/demo/mcp/service.env
+      - path: ${REVENUE_LOCAL_STATE:-../../.local/demo}/mcp/service.env
         required: false
         format: raw
     networks: [data, private]
@@ -123,7 +127,7 @@ services:
     user: "${LOCAL_UID:-10001}:${LOCAL_GID:-10001}"
     init: true
     env_file:
-      - path: ../../.local/demo/gateway/service.env
+      - path: ${REVENUE_LOCAL_STATE:-../../.local/demo}/gateway/service.env
         required: false
         format: raw
     environment:
@@ -134,7 +138,7 @@ services:
       DO_NOT_TRACK: "1"
       DISABLE_ADMIN_UI: "true"
       LITELLM_LOG: ERROR
-    volumes: [../../.local/demo/gateway:/config:ro]
+    volumes: ["${REVENUE_LOCAL_STATE:-../../.local/demo}/gateway:/config:ro"]
     command: [--config, /config/config.yaml, --host, 0.0.0.0, --port, "4000", --num_workers, "1", --ssl_certfile_path, /config/server.crt, --ssl_keyfile_path, /config/server.key]
     networks: [private]
     depends_on:
@@ -162,10 +166,10 @@ services:
     image: revenue-agent:development
     build: {context: ../..}
     env_file:
-      - path: ../../.local/demo/app/service.env
+      - path: ${REVENUE_LOCAL_STATE:-../../.local/demo}/app/service.env
         required: false
         format: raw
-    volumes: [../../.local/demo/app/ca.pem:/run/rev/ca.pem:ro]
+    volumes: ["${REVENUE_LOCAL_STATE:-../../.local/demo}/app/ca.pem:/run/rev/ca.pem:ro"]
     ports: ["127.0.0.1:${REVENUE_LOCAL_PORT:-8080}:8080"]
     networks: [private]
     depends_on:

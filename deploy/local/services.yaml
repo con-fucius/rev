@@ -1,0 +1,23 @@
+# Merge after compose.yaml. Same app/gateway/PostgreSQL; no local Doris or MCP.
+name: rev-services
+services:
+  prepare:
+    environment:
+      REVENUE_LOCAL_MODE: services
+    volumes:
+      - ../../.local/approved-content:/approved-content:ro
+  app:
+    extra_hosts: [host.docker.internal:host-gateway]
+    volumes:
+      - ${REVENUE_LOCAL_STATE:-../../.local/demo}/app/content:/run/rev/content:ro
+  gateway:
+    extra_hosts: [host.docker.internal:host-gateway]
+  connect:
+    depends_on: !override
+      gateway: {condition: service_healthy}
+  doris:
+    profiles: [fixture]
+  doris-init:
+    profiles: [fixture]
+  doris-mcp:
+    profiles: [fixture]

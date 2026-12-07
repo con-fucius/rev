@@ -16,6 +16,35 @@ from rev.revenue_app import create_app
 
 
 class ContentValidation(unittest.TestCase):
+    def test_integer_calendar_binding_is_explicit_and_physical_filters_remain_numeric(self):
+        package, _ = load_package()
+        context = package['context']
+        context['table'].update(database='date_binding_test', name='renamed_daily')
+        context['columns'] = {'report_key': {'type': 'INT'}, 'amount_value': {'type': 'DECIMAL(38,7)'},
+                              'load_mark': {'type': 'DATETIMEV2(6)'}}
+        context['binding'] = {'date': 'report_key', 'amount': 'amount_value', 'watermark': 'load_mark'}
+        context['metric']['formula'] = 'SUM(amount_value)'
+        with self.assertRaisesRegex(ValueError, 'unsupported_revenue_semantics'):
+            validate_package(package)
+        context['date_encoding'] = 'yyyymmdd'
+        package, version = validate_package(package)
+        plan = AnalysisPlan.model_validate({'sql': 'SELECT report_key AS revenue_date, SUM(amount_value) AS net_revenue '
+            'FROM internal.date_binding_test.renamed_daily GROUP BY report_key ORDER BY revenue_date',
+            'periods': [{'start': '2026-12-15', 'end_exclusive': '2027-01-15'}],
+            'columns': [{'name': 'revenue_date', 'label': 'Day', 'kind': 'date'},
+                        {'name': 'net_revenue', 'label': 'Revenue', 'kind': 'decimal', 'unit': 'KES'}]})
+        result = prepare_analysis(plan, content={'package': package, 'version': version})
+        self.assertIn('report_key >= 20261215', result['sql'])
+        self.assertIn('report_key < 20270115', result['sql'])
+        self.assertIn('STR_TO_DATE', result['sql'])
+        self.assertIn('__ra_bad_dates', result['sql'])
+        self.assertEqual(result['date_encoding'], 'yyyymmdd')
+        context = package['context']
+        for invalid in ('epoch', 'YYYYMMDD', 'guess'):
+            context['date_encoding'] = invalid
+            with self.assertRaisesRegex(ValueError, 'unsupported_date_encoding'):
+                validate_package(package)
+
     def test_supporting_text_character_byte_and_control_limits(self):
         package, _ = load_package()
         package["supporting_text"] = "x" * 12_000

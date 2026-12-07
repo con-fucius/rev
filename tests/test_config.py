@@ -9,6 +9,22 @@ from tests.test_business_context import test_directory
 
 
 class ConfigurationTests(unittest.TestCase):
+    def test_split_model_endpoint_preserves_gateway_and_validates_api_base(self):
+        values = dict(gateway_url="https://mcp-gateway.internal", model_alias="approved-qwen",
+            mcp_server_id="approved-doris", model_key="m"*32, mcp_key="q"*32, max_output_tokens=4096)
+        self.assertEqual(GatewaySettings(**values).model_base_url, "https://mcp-gateway.internal/v1")
+        for base in ("https://mlops.internal", "https://mlops.internal/v1", "https://mlops.internal/v1/"):
+            settings = GatewaySettings(**values, model_url=base)
+            self.assertEqual(settings.model_base_url, "https://mlops.internal/v1")
+            self.assertEqual(settings.connection()["gateway_url"], values["gateway_url"])
+            self.assertEqual(settings.connection()["model_url"], base)
+        self.assertEqual(GatewaySettings(**values, model_url="https://mlops.internal/qwen/v1").model_base_url,
+                         "https://mlops.internal/qwen/v1")
+        for base in ("http://mlops.internal/v1", "https://user:secret@mlops.internal/v1",
+                     "https://mlops.internal/v1?key=private", "https://mlops.internal/v1/chat/completions"):
+            with self.subTest(base=base), self.assertRaises(ValueError):
+                GatewaySettings(**values, model_url=base)
+
     def test_deployment_template_covers_every_application_setting(self):
         root = Path(__file__).resolve().parent.parent
         required = set(re.findall(r'"(REVENUE_[A-Z_]+)"', (root / 'rev/app_config.py').read_text()))

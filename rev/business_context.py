@@ -25,7 +25,7 @@ def validate_package(package):
         raise ValueError("invalid_supporting_text")
     required = {"version", "environment", "synthetic", "owner", "effective_date", "disclaimer",
                 "table", "grain", "columns", "metric", "periods", "report", "sources"}
-    if (not required <= context.keys() or set(context) - required - {"fixture", "binding", "load"}
+    if (not required <= context.keys() or set(context) - required - {"fixture", "binding", "load", "date_encoding"}
             or ("fixture" in context) == ("load" in context)):
         raise ValueError("invalid_content_fields")
     if re.search(r"AIza[A-Za-z0-9_-]{20,}|\bsk-[A-Za-z0-9_-]{20,}|\bBearer\s+[A-Za-z0-9_.-]{20,}", encoded):
@@ -104,7 +104,10 @@ def data_contract(context):
             or any(value not in context["columns"] for value in binding.values())):
         raise ValueError("invalid_data_binding")
     decimal_type = re.fullmatch(r"DECIMAL(?:V[23])?\((\d+),\s*(\d+)\)",context["columns"][binding["amount"]]["type"].upper())
-    if (canonical_type(context["columns"][binding["date"]]["type"]) != "DATE"
+    encoding = context.get("date_encoding", "date")
+    if encoding not in ("date", "yyyymmdd"):
+        raise ValueError("unsupported_date_encoding")
+    if (canonical_type(context["columns"][binding["date"]]["type"]) != ("INT" if encoding == "yyyymmdd" else "DATE")
             or decimal_type is None or not 0 <= int(decimal_type[2]) <= 7 or not int(decimal_type[2]) <= int(decimal_type[1]) <= 38
             or not context["columns"][binding["watermark"]]["type"].upper().startswith("DATETIME")
             or context["metric"].get("formula") != f"SUM({binding['amount']})"
@@ -146,7 +149,8 @@ def deployment_contract(package):
     """Publication cannot silently change access, implemented arithmetic or load rules."""
     c = package["context"]
     return {"table": c["table"], "columns": {k: v["type"] for k, v in c["columns"].items()},
-            **{key: c[key] for key in ("metric", "periods", "report")}, "data_contract": data_contract(c)}
+            **{key: c[key] for key in ("metric", "periods", "report")}, "date_encoding": c.get("date_encoding", "date"),
+            "data_contract": data_contract(c)}
 
 
 def load_package(root=ROOT):

@@ -4,15 +4,17 @@ An internal revenue assistant with private chats, generated and validated Doris 
 
 `Browser → app/Agno → LiteLLM → model or Doris MCP → Doris`
 
+Model calls can instead go directly to a separate MLOps LiteLLM endpoint; MCP calls still use the scoped MCP gateway.
+
 One app image serves UI/API and execution. No direct Doris connection, separate frontend, broker, vector database or bundled monitoring stack.
 
 ## Release status
 
-**0.6.0 published baseline; 0.7.0 deployment/visibility candidate locally qualified. Production query execution is blocked.** MCP 0.6.1 can replay SQL after connection loss; the app cannot disable that behavior. Do not label production as UAT to bypass the gate. Actual internal identity, model/MCP, approved data, TLS and operational acceptance remain required.
+**0.6.0 published baseline; 0.8.0 split-endpoint candidate locally qualified. Production query execution is blocked.** MCP 0.6.1 can replay SQL after connection loss; the app cannot disable that behavior. Do not label production as UAT to bypass the gate. Actual internal identity, model/MCP, approved data, TLS and operational acceptance remain required.
 
 Published Linux amd64 image: `revenue-agent:0.6.0-80b671d0877e`, OCI index `sha256:80b671d0877ee1ce35e4f425110a12b5de75e92da55500906faa865a3a8c5c25`. Installed size is about 447 MiB; exported archive about 97 MiB. No model weights are downloaded.
 
-Locally qualified candidate: `revenue-agent:0.7.0-c9de42142b94`, image `sha256:c9de42142b94a20ded4c0a0c044d14e333a9518a81b79173d69314d1f9ba72ce`. It is not published or promoted; the existing 0.6.0 artifact remains unchanged.
+Prepared qualification release: `revenue-agent:0.8.0-fa3376274bfe`, image `sha256:fa3376274bfeb98e5e7b2e55eeffc708600e547ed212da2633cac599b95ae2aa`. It is not published or promoted; earlier artifacts remain unchanged.
 
 ## Start locally
 
@@ -27,6 +29,21 @@ Open `http://127.0.0.1:8080`. Paste the generated development key from `.local/d
 The launcher builds app/MCP images before stopping existing processes, pulls missing service images, prepares fictional data and scoped credentials, initializes storage and starts the five components. First startup can take several minutes. Restart with the same command. Stop with `docker compose -f deploy/local/compose.yaml stop`. Keep `.local/demo` and Docker volumes to retain credentials/chats; do not use `down -v` for an ordinary stop. Local setup uses its own services and development sign-in.
 
 Only edit `.env`. Generated per-service files under `.local/demo` are private state, not additional configuration to maintain. Restarts reload app/gateway/MCP configuration and briefly interrupt active work; databases and saved work remain. Optional public telemetry CA certificates go under `.local/trust/*.pem`; never put private keys there.
+
+### Local qualification with existing model and MCP services
+
+This mode runs only the app, an MCP-only LiteLLM gateway and PostgreSQL. It downloads no model, Doris or MCP-server image. Model requests go directly to the supplied MLOps API; tool calls go through the local gateway to the existing MCP.
+
+1. Copy `.env.services.example` to `.env`; fill the supplied model URL/alias/key, qualified model limits and MCP URL/transport/authentication. The API alias may differ from the underlying model name.
+2. Put the approved `context.json`, `reference_cases.json` and `manifest.json` in `.local/approved-content`. Set actual table/column meanings and date encoding; do not reuse synthetic load evidence. Add company public CA certificates to `.local/trust/*.pem` if needed.
+3. Windows: `powershell -File deploy/local/start.ps1 -ExistingServices`. Linux: `bash deploy/local/start.sh --existing-services`.
+
+Open `http://127.0.0.1:8080`; sign in using `.local/services/app/login-key.txt`. The launcher registers the MCP automatically, grants the app only `exec_query` access and checks the model/MCP/table contracts. No manual LiteLLM UI configuration is needed. It does not change the supplied model, MCP or Doris services. Use the same command to restart; retain `.local/services` and its PostgreSQL volume. This mode uses a separate Compose project/state from the full demo; choose another `REVENUE_LOCAL_PORT` if running both.
+
+Model URLs use HTTPS, either the API root or a path ending `/v1`. MCP supports Streamable HTTP (`http`) or SSE (`sse`), with explicit `none` or `bearer_token` authentication. HTTPS is the default requirement. `REVENUE_MCP_ALLOW_HTTP=1` permits a platform-approved private HTTP route for qualification only; it does not add encryption. A service on the Docker host needs `host.docker.internal`, not the container's `localhost`.
+
+Optional operator inspection checks only the active approved table's schema, table comment and column comments. In PowerShell, set `$env:REVENUE_LOCAL_STATE = '../../.local/services'`, then run `docker compose --env-file .env -f deploy/local/compose.yaml -f deploy/local/services.yaml run --rm --no-deps metadata-check`. Linux: prefix that Docker command with `LOCAL_UID=$(id -u) LOCAL_GID=$(id -g) REVENUE_LOCAL_STATE=../../.local/services`. Results stay private in `.local/services/setup/metadata-qualification.json`. Its separate credential is never given to the app; chat retains only `exec_query`. No EXPLAIN, catalog browser or SQL-profile tool is included.
+
 
 ## Server and Kubernetes prerequisites
 
@@ -47,7 +64,8 @@ Use one environment configuration: ignored `.env` for development; platform conf
 | `REVENUE_IDENTITY_JWKS_PATH`, `REVENUE_IDENTITY_HEADER` | Public JWKS file; header `authorization` (Bearer) or `x-auth-request-access-token`. RS256, unique key IDs, RSA ≥2048 bits. No private keys. |
 | `REVENUE_ALLOWED_SUBJECTS` | Explicit comma-separated issuer subjects. Empty denies access. Unsigned identity/role headers are not accepted. |
 | `REVENUE_ENABLE_CONVERSATION` | `1` for configured query services; availability still requires qualification and enabled query control. |
-| `REVENUE_GATEWAY_URL`, `REVENUE_MODEL_ALIAS`, `REVENUE_MCP_SERVER_ID` | Trusted HTTPS gateway and actual approved alias/server registration. |
+| `REVENUE_GATEWAY_URL`, `REVENUE_MODEL_ALIAS`, `REVENUE_MCP_SERVER_ID` | Trusted HTTPS MCP gateway and actual approved alias/server registration. |
+| `REVENUE_MODEL_URL` | Optional separate HTTPS model API root or `/v1` base. Empty uses the gateway for both routes. |
 | `REVENUE_MODEL_KEY`, `REVENUE_MCP_KEY` | Distinct scoped secrets; approved model/discovery and query-tool access only. |
 | `REVENUE_MODEL_MAX_INPUT_TOKENS`, `REVENUE_MODEL_MAX_INPUT_BYTES`, `REVENUE_MODEL_MAX_OUTPUT_TOKENS` | Explicit endpoint capacity, separately qualified request-byte envelope and output budget. No inferred context window. |
 
@@ -58,6 +76,8 @@ Development only: `REVENUE_ENVIRONMENT=development`, loopback origin, `REVENUE_D
 ## Deploy with existing services
 
 Build this checkout (`docker build --platform linux/amd64 -t revenue-agent:source .`), import a supplied image archive, or pull the approved registry digest. Git contains source, not image archives or secrets. Each new build requires qualification before promotion.
+
+A supplied release bundle contains the app image TAR, matching source ZIP, README, release manifest and `SHA256SUMS`. Verify with `sha256sum -c SHA256SUMS` on Linux, or compare PowerShell `Get-FileHash -Algorithm SHA256 <file>` with `SHA256SUMS`. Load the app with `docker load -i revenue-agent-image.tar`; use the source ZIP's matching deployment files and the manifest's image tag. PostgreSQL/gateway images are separate and pulled by the local launcher when missing.
 
 Create one operator-owned directory outside Git:
 
@@ -96,6 +116,8 @@ Markdown/TXT becomes versioned business knowledge supplied to the model. Heading
 Internal bootstrap packages use `environment: internal`, `synthetic: false`, an approved table binding, DECIMAL revenue/KES semantics and independent reference values. The manifest records checksums for exactly `context.json` and `reference_cases.json`. Bind actual date/amount/watermark columns; live MCP `DESCRIBE` must match the approved projection.
 
 The core prompt reads `catalog.database.table`, physical columns and semantic bindings from each run's accepted package. Different table/column names do not require a prompt edit; a real renamed-table/column integration passed. Daily-chart aliases `revenue_date`/`net_revenue` are output names. Types, date encoding, grain and metric semantics still require qualification; column count alone is insufficient. Rebinding is a reviewed deployment, not an unrestricted admin edit.
+
+`context.date_encoding` defaults to `date` for a Doris DATE column. Set `yyyymmdd` for an INT column such as `20261028`; the binding names remain configurable. The app applies integer range predicates to the physical column, then exposes a SQL DATE to generated queries. Invalid encoded dates within the requested range fail verification. NULL/unassignable dates do not establish a reporting day; completeness still requires approved load evidence. No business dates or internal table names are compiled into the prompt.
 
 **Admin workflow:** open `/admin` → “Replace supporting text from Markdown/TXT” → review Package JSON → save a version → activate it. Import replaces only `supporting_text` in the unsaved editor draft; other JSON fields stay unchanged. Saving does not change active content. Activation applies to new requests; existing runs retain their accepted version and saved answers are not rewritten. Select an earlier version and activate it to roll back.
 
@@ -157,6 +179,7 @@ These findings remain part of the handoff; successful HTTP/discovery alone is ne
 | MCP 0.6.1 result contract | `exec_query` uses `sql`, `max_rows`, `timeout` in seconds. Omit legacy catalog/database arguments that synthesize `USE` batches; use validated fully qualified SQL. No reliable truncation flag: bounded extra-row detection is required. Preserve Decimal strings and NULL; HTTP200 may contain a tool failure. `/health` is liveness only. |
 | MCP 0.6.1 masking | Phone/mobile-sensitive numeric aliases can corrupt financial values. Typed fixed transport aliases are rebound after validation; text masking stays enabled. No MCP patch. Internal schema/PII policy needs qualification. |
 | MCP 0.6.1 auth/dependencies | Missing/invalid/public-default tokens were denied; configured token worked; token administration remained disabled. Stateful SDK sessions expire after 30 min; do not assume indefinite stream continuity. The initial 154-package environment had 28 advisory entries. The isolated active 76-distribution runtime had zero known Python advisories, with 37 server files unchanged. This is not an OS scan or a guarantee for another build. |
+| MCP 0.6.1 optional metadata | The three operator schema/comment tools passed isolated-table evaluation. Comments can hide upstream errors behind empty responses; empty text alone does not prove success. EXPLAIN was evaluated but excluded: it needs writable temporary storage and a response limit above its default 4 KiB for ordinary plans. No MCP source changes or wider grants were used. |
 | **Doris MCP 1.0.0** — commit `953c3b6c5bbabb297f3ca625a42912c93dc06471` | Discovery passed; execution rejected official `doris version doris-4.1.5-release-917b20be838` as `CHILD_CAPABILITY_UNAVAILABLE / DORIS_VERSION_UNKNOWN`. Release and reviewed upstream `37f26e542ea476b6da81ae66e48d41dd2284d8f4` rejected `-release-`. Wrong database selection is not the cause; renaming DB/image/container cannot change read-only build metadata. No qualified upstream fix/patch/spoof adopted. Another build still needs real execution qualification. |
 | MCP 1.0.0 contract/TLS | Hierarchical tools differ from 0.6.1; flat formal query tool is `doris_query_execute_query`, with catalog/database/parameters, `timeout_ms` and structured status/warnings/truncation. Formal Decimal values are strings; the legacy float helper is not a proven formal-route defect. Reviewed pool/probe code lacked supported DB TLS wiring; client timeout/connection close did not prove cancellation or verified status/result recovery. Newer does not establish replay/TLS fixes. Keep its SDK/dependencies/diagnostics separate. |
 | LiteLLM | Windows 1.112.1 failed Prisma import; Windows 1.108.23 failed database-backed work. Official Linux nonroot 1.108.23 LTS passed scoped model/MCP controls without a patch/extra gateway. A route is not a free model; free-tier RPM429 is not automatically retried. |
@@ -164,7 +187,7 @@ These findings remain part of the handoff; successful HTTP/discovery alone is ne
 | Doris 4.1.5 | Full FE+BE image passed reads, permission denials, persistence and query deadlines. An MCP-only image is not a database. Constrained startup needed bounded JVM/thread pools; smaller images remain unqualified. No external VeloDB integration was established. |
 | Agno 3.2.1 | Native queue/history are used, with four recent runs/four historical tool calls. Summaries and LLM result compression stay off: summaries add inference and may lose detail; enabling summaries does not replace history automatically. Checkpoints/stream resume do not establish external SQL execution certainty. Native API upgrades require requalification. |
 | App/telemetry fixes | SDK trace flags `03` rejected by ledger: fixed/tested. Unsolicited prior-year period from comparison wording: fixed/exact scope reverified. Stale admin “Checking”: fixed. Narration feedback shortened after measured failures, retaining saved-cell grounding. |
-| Packaging/availability | A local containerd image ID may identify the OCI index rather than config. Archive descriptors/blobs and all 22 runtime files were verified. Readiness can preserve saved work during inference/MCP outage; it is not proof of query access. Cold startup, schema migration and content rollback are distinct from HTTP/request deadlines and binary rollback. |
+| Packaging/availability | A local containerd image ID may identify the OCI index rather than config. Published archive descriptors/blobs were verified; the candidate's 23 runtime files match source. Readiness can preserve saved work during inference/MCP outage; it is not proof of query access. Cold startup, schema migration and content rollback are distinct from HTTP/request deadlines and binary rollback. |
 | Deployment | Python3.13 gateway TLS required CA key usage/SKI/AKI and leaf AKI; no verification bypass. Docker development login needs its explicit private NAT peer, never forwarded identity. Kubernetes content uses individual read-only file mounts because projected ConfigMap symlinks correctly fail the reviewed-directory check. Local Kubernetes 1.36 testing needed a cgroup-v1 compatibility setting; production manifests contain no such override. |
 
 To check an internal Doris build, its SQL operator can run `SELECT @@version_comment AS doris_build, DATABASE() AS selected_database;` and `SHOW DATABASES;`. Share only the full build string and approved database name, never host credentials. Changing database selection does not repair the 1.0.0 parser.
@@ -177,7 +200,11 @@ Source layout: `rev/` contains the application, `static/` its UI, `content/` the
 
 Source builds use `rev.revenue_app:configured_app`; `python manage.py ...` commands are unchanged.
 
-The current candidate passed **92 Python tests without skips, five JavaScript import tests and 25 Linux-image checks**. The image checks cover real model→gateway→MCP→Doris results against an independent Decimal calculation, migration, exact 23-file/63-distribution inventory, restrictions, SIGTERM/restart without redispatch and PostgreSQL backup/restore. All pinned app distributions matched constraints; prior advisory qualification found zero known Python advisories. The OS scan remains user-deferred.
+The current candidate passed **94 Python tests without skips, five JavaScript import tests and 25 Linux-image checks**. The image checks cover real model→gateway→MCP→Doris results against an independent Decimal calculation, migration, exact 23-file/63-distribution inventory, restrictions, SIGTERM/restart without redispatch and PostgreSQL backup/restore. All pinned app distributions matched constraints; prior advisory qualification found zero known Python advisories. The OS scan remains user-deferred.
+
+Split-endpoint qualification used separate real HTTPS LiteLLM/Gemini and MCP services with local PostgreSQL and a renamed INT-date Doris table. All 30 daily values, pagination, full-series chart, malformed-date rejection, leap day, cross-year bounds and the three operator metadata tools passed. This does not qualify the supplied company Qwen/MCP endpoints.
+
+Release retry passed four independent 30-day reports: every amount matched, narration completed, saved results survived restart without redispatch, and backup/restore passed. One Gemini HTTP503 recovered through the single allowed retry. Earlier high-demand errors exhausted that retry; results remained saved and new queries required operator requalification. An earlier daily-shape miss was not reproduced; its original raw result was not retained, so its cause remains unconfirmed. Qualify the internal model with repeated exact-period/grouping/row-count checks: valid SQL and grounded amounts alone do not prove the requested scope was answered.
 
 Actual deployment checks cover fresh local startup/repeat startup with preserved credentials, server Compose startup/restart and Kubernetes migration, real 30-day report and redeployment with preserved saved results/dispatch counts. Real HTTPS/authenticated telemetry checks joined app/gateway/MCP traces, excluded SQL/secrets/financial payloads and exercised all four metrics targets. Stopping the collector preserved saved-result access and service qualification while both app and gateway counted export failures. These are local synthetic integrations, not company identity or internal-service acceptance.
 

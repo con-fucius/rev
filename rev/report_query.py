@@ -54,6 +54,7 @@ def prepare_analysis(plan: AnalysisPlan, *, execution_deadline: float | None = N
     """
     context, version = (content["package"]["context"], content["version"]) if content is not None else load_context()
     binding, load = data_contract(context)
+    encoded_dates = context.get("date_encoding", "date") == "yyyymmdd"
     day_column, amount_column, mark_column = binding["date"], binding["amount"], binding["watermark"]
     deadline = min(execution_deadline if execution_deadline is not None else time.time() + QUERY_TIMEOUT_SECONDS,
                    time.time() + QUERY_TIMEOUT_SECONDS)
@@ -108,7 +109,10 @@ def prepare_analysis(plan: AnalysisPlan, *, execution_deadline: float | None = N
             raise QueryRejected("Reporting periods must be canonical and contain 1–366 days")
         days.update(start + timedelta(days=i) for i in range((end-start).days))
         periods.append({"start": period.start, "end_exclusive": period.end_exclusive})
-        clauses.append(f"({day_column} >= CAST('{start}' AS DATE) AND {day_column} < CAST('{end}' AS DATE))")
+        lower, upper = ((f'{start.year:04d}{start.month:02d}{start.day:02d}',
+                         f'{end.year:04d}{end.month:02d}{end.day:02d}') if encoded_dates else (
+            f"CAST('{start}' AS DATE)", f"CAST('{end}' AS DATE)"))
+        clauses.append(f"({day_column} >= {lower} AND {day_column} < {upper})")
     if len(days) > 366:
         raise QueryRejected("One query may cover at most 366 distinct reporting days")
     target = (table["catalog"].casefold(), table["database"].casefold(), table["name"].casefold())
@@ -122,12 +126,16 @@ def prepare_analysis(plan: AnalysisPlan, *, execution_deadline: float | None = N
         raise QueryRejected("Recursive queries are not allowed")
     ctes = [c.sql(dialect="doris") for c in original_with.expressions] if original_with else []
     tree.set("with_", None)
-    source_sql = (f"SELECT {', '.join(context['columns'])} FROM {table['catalog']}.{table['database']}.{table['name']} "
+    projection = [f"CASE WHEN LENGTH(CAST({name} AS STRING))=8 THEN "
+                  f"CAST(STR_TO_DATE(CAST({name} AS STRING), '%Y%m%d') AS DATE) ELSE NULL END AS {name}"
+                  if encoded_dates and name == day_column else name for name in context['columns']]
+    source_sql = (f"SELECT {', '.join(projection)} FROM {table['catalog']}.{table['database']}.{table['name']} "
                   + "WHERE (" + " OR ".join(clauses) + ") AND " + expiry_test)
+    date_quality = f", COUNT(*)-COUNT({day_column}) AS __ra_bad_dates" if encoded_dates else ""
     ctes = [f"__ra_source AS ({source_sql})", *ctes,
             f"__ra_answer AS ({tree.sql(dialect='doris')})",
             f"__ra_quality AS (SELECT COUNT(*) AS __ra_rows, COUNT({amount_column}) AS __ra_nonnull, "
-            f"MIN({mark_column}) AS __ra_min, MAX({mark_column}) AS __ra_max FROM __ra_source)"]
+            f"MIN({mark_column}) AS __ra_min, MAX({mark_column}) AS __ra_max{date_quality} FROM __ra_source)"]
     casts = []
     for column in plan.columns:
         value = f"__ra_answer.{column.name}"
@@ -138,13 +146,15 @@ def prepare_analysis(plan: AnalysisPlan, *, execution_deadline: float | None = N
              + ", ".join(f"a.{name} AS {wire}" for name, wire in zip(names, wire_names, strict=True))
              + f", CASE WHEN {expiry_test} THEN 0 ELSE 1 END AS __ra_expired"
              + ", a.__ra_present, q.__ra_rows, q.__ra_nonnull, CAST(q.__ra_min AS STRING) AS __ra_min, "
-             "CAST(q.__ra_max AS STRING) AS __ra_max FROM __ra_quality q LEFT JOIN (SELECT "
+             "CAST(q.__ra_max AS STRING) AS __ra_max" + (", q.__ra_bad_dates" if encoded_dates else "")
+             + " FROM __ra_quality q LEFT JOIN (SELECT "
              + ", ".join(casts) + ", 1 AS __ra_present FROM __ra_answer LIMIT 501) a ON 1=1"
              + (" ORDER BY " + ", ".join(ordering) if ordering else "") + " LIMIT 501")
     return {"sql": policy.validate(final), "generated_sql": plan.sql, "context_version": version,
             "periods": periods, "expected_source_rows": len(days)*load["rows_per_day"] if load["mode"] == "snapshot" else None,
             "synthetic": context["synthetic"], "columns": [c.model_dump() for c in plan.columns],
             "wire_columns": wire_names,
+            "date_encoding": context.get("date_encoding", "date"),
             "load_contract": load,
             "executor_limits": {"source_expires_at_utc": expires, "database_timeout_seconds": DATABASE_TIMEOUT_SECONDS,
                 "mcp_attempt_timeout_seconds": MCP_ATTEMPT_TIMEOUT_SECONDS, "mcp_max_attempts": MCP_MAX_ATTEMPTS}}
@@ -158,10 +168,17 @@ async def execute_analysis(prepared, *, gateway_url, server_id, api_key, timeout
     names = [c["name"] for c in columns]
     wire_names = prepared["wire_columns"]
     metadata = {"__ra_rows", "__ra_nonnull", "__ra_min", "__ra_max", "__ra_present", "__ra_expired"}
+    if prepared.get("date_encoding") == "yyyymmdd":
+        metadata.add("__ra_bad_dates")
     try:
         if not raw or len(raw) > 500:
             raise ValueError("Analysis exceeded its row budget")
         evidence = {k: raw[0][k] for k in metadata if k != "__ra_present"}
+        if "__ra_bad_dates" in evidence:
+            if type(evidence["__ra_bad_dates"]) is not int or evidence["__ra_bad_dates"] < 0:
+                raise ValueError("Invalid date quality evidence")
+            if evidence["__ra_bad_dates"]:
+                raise ReportFailure("invalid_reporting_date", uncertain=False)
         if type(evidence["__ra_expired"]) is not int or evidence["__ra_expired"] not in (0, 1):
             raise ValueError("Invalid deadline evidence")
         if evidence["__ra_expired"]:
