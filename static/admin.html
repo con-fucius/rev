@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Administration · Revenue</title><link rel="stylesheet" href="/static/style.css"><script src="/static/admin.js" defer></script></head>
+<body class="admin-page"><main class="admin-main">
+<a href="/">Back to chat</a><h1>Business content</h1>
+<p id="active-version"></p>
+<p>Save a validated version, then activate it for new requests. To roll back, select an earlier version and activate it. Existing runs retain their version.</p>
+<label for="content-version">Saved version</label><select id="content-version"></select>
+<div class="actions"><button id="reload-content">Reload saved version</button><a id="export-content">Export JSON</a></div>
+<label for="import-content">Import JSON into the editor</label><input id="import-content" type="file" accept="application/json,.json">
+<label for="import-supporting">Replace supporting text from Markdown/TXT</label><input id="import-supporting" type="file" accept=".md,.txt,text/markdown,text/plain">
+<p>UTF-8 only. File and complete package: at most 32 KB; supporting text: at most 12,000 characters. Replaces only the draft supporting text. Review, save, then activate explicitly.</p>
+<label for="content-editor">Package JSON</label><textarea id="content-editor" spellcheck="false"></textarea>
+<p>Business material only; keep credentials in deployment configuration. Data access, arithmetic and load contracts require separate deployment qualification.</p>
+<div class="actions"><button id="save-content">Save version</button><button id="activate-content">Activate selected version</button></div>
+<p id="admin-status" role="status"></p><p id="admin-error" role="alert" hidden></p>
+<section><h2>Revenue queries</h2><p>Only the approved query tool is exposed. Disabling new work does not cancel a running database query.</p>
+<p id="query-status" role="status"></p>
+<label><input id="queries-enabled" type="checkbox"> Allow new revenue queries</label><button id="save-query-control">Apply query control</button></section>
+<section><h2>Service diagnostics</h2><p id="services"></p><button id="refresh-services">Refresh service status</button></section>
+</main></body></html>

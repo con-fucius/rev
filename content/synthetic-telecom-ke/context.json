@@ -1,0 +1,40 @@
+{
+  "version": "synthetic-telecom-ke-v1",
+  "environment": "development-only",
+  "synthetic": true,
+  "owner": "Revenue agent development",
+  "effective_date": "2026-12-05",
+  "disclaimer": "Fictional Kenya telecom data and development definitions. Inspired by publicly described service categories, not Safaricom financial results, internal data, or approved production KPIs.",
+  "table": {"catalog": "internal", "database": "revenue_dev", "name": "IFRS_DASH", "production_binding_approved": false},
+  "grain": "One net daily recognition line per revenue_date, revn_type, revn_subtype and payment_type in a full synthetic snapshot. Replacing a snapshot is a provisioning operation, never an agent tool.",
+  "columns": {
+    "revenue_date": {"type": "DATE", "meaning": "Recognition date in Africa/Nairobi; not cash collection date"},
+    "revn_type": {"type": "VARCHAR(40)", "values": ["mobile_money", "voice", "mobile_data", "messaging", "fixed"]},
+    "revn_subtype": {"type": "VARCHAR(60)", "meaning": "Service subtype or reversal; never a causal explanation"},
+    "payment_type": {"type": "VARCHAR(30)", "values": ["fee", "prepaid", "postpaid", "subscription"]},
+    "inserted_at": {"type": "DATETIMEV2(6)", "meaning": "Africa/Nairobi snapshot load watermark; all rows in a coherent full snapshot have the same value"},
+    "net_revenue": {"type": "DECIMAL(30,7)", "meaning": "Recognized service revenue in KES after discounts, refunds and reversals, excluding VAT and excise under these fictional development rules; null is missing, not zero"}
+  },
+  "metric": {
+    "id": "net_service_revenue", "formula": "SUM(net_revenue)", "currency": "KES", "unit": "KES",
+    "precision": 7, "display_decimals": 2, "rounding": "ROUND_HALF_UP",
+    "null_policy": "Any null within the selected reporting scope makes the total incomplete; expose null count. Never coalesce an empty or null sum to zero.",
+    "zero_policy": "A non-null sum of zero from observed complete rows is zero revenue.",
+    "empty_policy": "No observed rows means missing data, not zero revenue.",
+    "negative_policy": "Negative recognition lines are valid reversals and reduce net revenue.",
+    "excluded_metrics": ["M-PESA transaction value", "profit", "EBITDA", "ARPU", "subscribers", "cash collected", "Ethiopia revenue", "currency conversion"]
+  },
+  "periods": {"timezone": "Africa/Nairobi", "fiscal_year_start_month": 4,
+    "default": "month-to-date through the last fully loaded day", "intervals": "start inclusive, end exclusive",
+    "comparison": "Like-for-like elapsed dates; an explicit comparison replaces inherited comparison",
+    "maximum_days_per_query": 366, "do_not_infer": ["Unsupported fiscal period", "Incomplete latest day as final", "Mixed or contradictory date instructions"]},
+  "fixture": {"start": "2025-11-01", "end_exclusive": "2026-12-05", "complete_through": "2026-12-03",
+    "partial_day": "2026-12-04", "watermark": "2026-12-05 04:00:00.000000",
+    "note": "This completeness statement describes only the generated fixture. A live database requires verified load evidence and executor limits."},
+  "report": {"name": "Development service revenue flash", "dimensions": ["revn_type", "payment_type"],
+    "required_evidence": ["row_count", "nonnull_count", "net_revenue", "minimum_watermark", "maximum_watermark", "explicit_load_completeness"],
+    "consistency": "If minimum and maximum snapshot watermarks differ, mark inconsistent. Live load completeness is a separate requirement."},
+  "sources": [
+    {"url": "https://www.safaricom.co.ke/annualreport_2025/wp-content/uploads/2025/08/safaricom-financial-statements.pdf", "purpose": "Public telecom/mobile-money category inspiration only; no financial values or accounting definitions copied", "checked": "2026-12-05"}
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "synthetic": true,
+  "context_version": "synthetic-telecom-ke-v1",
+  "cases": [
+    {"name": "positive_and_reversal", "input_values": ["120000000.1250000", "-2000000.1250000", "0.0000000"], "expected_sum": "118000000.0000000", "nonnull_count": 3, "complete": true},
+    {"name": "precision_before_display", "input_values": ["0.1000000", "0.2000000", "99999999.9999999"], "expected_sum": "100000000.2999999", "expected_display": "100000000.30", "complete": true},
+    {"name": "zero_is_observed", "input_values": ["1250000.0000000", "-1250000.0000000"], "expected_sum": "0.0000000", "nonnull_count": 2, "complete": true},
+    {"name": "missing_is_not_zero", "input_values": [], "expected_sum": null, "nonnull_count": 0, "complete": false},
+    {"name": "null_prevents_complete_total", "input_values": ["100000000.0000000", null], "expected_sum": "100000000.0000000", "nonnull_count": 1, "complete": false},
+    {"name": "changed_snapshot", "minimum_watermark": "2026-12-05 04:00:00.000000", "maximum_watermark": "2026-12-05 04:01:00.000000", "complete": false},
+    {"name": "fiscal_boundary", "as_of": "2026-04-01", "expected_fiscal_year_start": "2026-04-01"},
+    {"name": "default_period", "as_of": "2026-12-05", "complete_through": "2026-12-03", "expected_start": "2026-12-01", "expected_end_exclusive": "2026-12-04"}
+  ]
+}

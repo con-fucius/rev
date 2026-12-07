@@ -1,0 +1,24 @@
+# Only reviewed runtime inputs enter the build context.
+**
+!Dockerfile
+!requirements.txt
+!constraints.txt
+!answers.py
+!app_config.py
+!app_store.py
+!business_context.py
+!manage.py
+!native_runtime.py
+!report_query.py
+!revenue_agent.py
+!revenue_app.py
+!sql_policy.py
+!identity.py
+!observability.py
+!static/
+!static/*.html
+!static/*.js
+!static/*.css
+!content/
+!content/synthetic-telecom-ke/
+!content/synthetic-telecom-ke/*.json

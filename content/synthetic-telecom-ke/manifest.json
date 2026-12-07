@@ -1,0 +1,10 @@
+{
+  "version": "synthetic-telecom-ke-v1",
+  "owner": "Revenue agent development",
+  "effective_date": "2026-12-05",
+  "environment": "development-only",
+  "files": {
+    "context.json": "e3749ef676b9a28bdc0a2a6b5bbbb25c071a1009e50ab7c1221df4f56a01983b",
+    "reference_cases.json": "b55dbca483ea5424ca4cdd13bcd234d9da11d50f2cba2db47efeef6528e93298"
+  }
+}

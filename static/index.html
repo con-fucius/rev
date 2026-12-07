@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Revenue</title><link rel="stylesheet" href="/static/style.css">
+<script src="/static/app.js" defer></script></head>
+<body>
+<aside><h1 class="brand">Rev Assistant</h1>
+<button id="new-chat" disabled>New chat</button>
+<nav id="conversations" aria-label="Chats"></nav>
+<div class="aside-bottom"><div class="preferences">
+<label><span>Theme</span><select id="theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+<label><span>Text size</span><select id="text-size"><option value="100">100%</option><option value="115">115%</option><option value="130">130%</option><option value="150">150%</option><option value="200">200%</option></select></label>
+</div><span id="identity">Signed out</span><a id="admin-link" href="/admin" hidden>Administration</a><button id="logout" hidden>Sign out</button></div></aside>
+<main aria-label="Revenue assistant">
+<section id="login-panel"><h2>Local development sign-in</h2><p>Use your local development sign-in key. Available only on this computer.</p>
+<form id="login"><label for="login-key">Development login key</label><div class="login-row"><input id="login-key" type="password" autocomplete="off" required><button>Sign in</button></div></form><button id="company-sign-in" hidden>Retry company access</button></section>
+<section id="thread" aria-label="Conversation" aria-live="polite"></section>
+<div id="error" role="alert" hidden></div>
+<form id="composer"><label for="message" class="sr-only">Your question</label><textarea id="message" rows="1" maxlength="8000" placeholder="Ask about revenue…" disabled required></textarea>
+<div class="composer-footer"><span id="connection">Sign in to begin</span><button id="send" disabled>Send question</button></div></form>
+</main>
+</body></html>
