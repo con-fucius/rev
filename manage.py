@@ -11,7 +11,7 @@ from rev.business_context import load_package
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("operation", choices=["migrate", "disable-queries", "content-list", "content-import", "content-export", "content-activate", "diagnostic-grant", "diagnostic-revoke"])
+    parser.add_argument("operation", choices=["config-check", "migrate", "disable-queries", "content-list", "content-import", "content-export", "content-activate", "diagnostic-grant", "diagnostic-revoke"])
     parser.add_argument("value", nargs="?")
     parser.add_argument("--expected-active")
     parser.add_argument("--output", type=Path)
@@ -20,6 +20,16 @@ def main():
     parser.add_argument("--reason",default="")
     args = parser.parse_args()
     settings = Settings.from_env()
+    if args.operation == "config-check":
+        package, _ = load_package(settings.content_path) if settings.content_path is not None else load_package()
+        if settings.environment != "development" and (settings.content_path is None
+                or package["context"]["synthetic"] or not settings.organization_identity):
+            parser.error("UAT/production requires approved content and company identity configuration")
+        if settings.organization_identity:
+            from rev.identity import IdentityVerifier
+            IdentityVerifier(settings)
+        print("Application configuration and content validated. Service connections require runtime qualification.")
+        return
     if args.operation == "migrate" and settings.environment != "development" and settings.content_path is None:
         parser.error("UAT/production migration requires reviewed REVENUE_CONTENT_PATH")
     store = Store(settings.database_url, content_root=settings.content_path)

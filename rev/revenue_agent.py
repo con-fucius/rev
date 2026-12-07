@@ -336,17 +336,19 @@ def create_runtime(settings, store, config):
                                 status_code=status, error_class=error_class)
                     await asyncio.sleep(.25)
 
-            models = await discover("model_discovery", "/v1/models", config["model_key"])
-            if config["model_alias"] not in {m["id"] for m in models.get("data", [])}:
-                raise QualificationError("model_discovery", "invalid_contract")
-            discovered = await discover("mcp_discovery", "/mcp-rest/tools/list", config["mcp_key"],
-                                        {"server_id": config["mcp_server_id"]})
-            tools = discovered.get("tools", [])
-            if len(tools) != 1 or not tools[0]["name"].endswith("exec_query"):
-                raise QualificationError("mcp_discovery", "invalid_contract")
-            properties = tools[0].get("inputSchema", {}).get("properties", {})
-            if not {"sql", "max_rows", "timeout"} <= properties.keys():
-                raise QualificationError("mcp_discovery", "invalid_contract")
+            with runtime.check_surface("model_route"):
+                models = await discover("model_discovery", "/v1/models", config["model_key"])
+                if config["model_alias"] not in {m["id"] for m in models.get("data", [])}:
+                    raise QualificationError("model_discovery", "invalid_contract")
+            with runtime.check_surface("mcp_route"):
+                discovered = await discover("mcp_discovery", "/mcp-rest/tools/list", config["mcp_key"],
+                                            {"server_id": config["mcp_server_id"]})
+                tools = discovered.get("tools", [])
+                if len(tools) != 1 or not tools[0]["name"].endswith("exec_query"):
+                    raise QualificationError("mcp_discovery", "invalid_contract")
+                properties = tools[0].get("inputSchema", {}).get("properties", {})
+                if not {"sql", "max_rows", "timeout"} <= properties.keys():
+                    raise QualificationError("mcp_discovery", "invalid_contract")
 
         def record_check(kind):
             with store.engine.begin() as db:
@@ -354,28 +356,30 @@ def create_runtime(settings, store, config):
 
         await asyncio.to_thread(record_check, "executor_contract_check_started")
         connection = {"gateway_url": config["gateway_url"], "server_id": config["mcp_server_id"], "api_key": config["mcp_key"],"ca_bundle":settings.ca_bundle}
-        # Fixed, bounded metadata reads; these statements are never model tools.
-        rows = await call_query("SHOW PROPERTY", max_rows=30, **connection)
-        properties = {r["Key"]: r["Value"] for r in rows}
-        if any(str(properties.get(k)) != str(v) for k, v in {
-                "query_timeout": DATABASE_TIMEOUT_SECONDS, "exec_mem_limit": 268435456,
-                "max_user_connections": 5, "default_workload_group": "revenue_agent"}.items()):
-            raise RuntimeError("Doris reader resource contract mismatch")
-        rows = await call_query("SELECT name AS group_name, max_concurrency AS concurrency, "
-            "max_queue_size AS queue_size, max_memory_percent AS memory_cap "
-            "FROM information_schema.workload_groups WHERE name='revenue_agent'", max_rows=2, **connection)
-        if rows != [{"group_name": "revenue_agent", "concurrency": 2, "queue_size": 0, "memory_cap": "35%"}]:
-            raise RuntimeError("Doris workload-group contract mismatch")
-        context = (await asyncio.to_thread(store.content))["package"]["context"]
-        table = context["table"]
-        rows = await call_query(f"DESCRIBE {table['catalog']}.{table['database']}.{table['name']}",max_rows=65,**connection)
-        if not schema_matches(context["columns"],rows):
-            raise QualificationError("schema","approved_projection_mismatch")
-        started = time.time()
-        rows = await call_query("SELECT CAST(UNIX_TIMESTAMP(NOW(6)) AS STRING) AS epoch_clock", max_rows=1, **connection)
-        observed = float(rows[0]["epoch_clock"])
-        if len(rows) != 1 or not started - 1 <= observed <= time.time() + 1:
-            raise RuntimeError("Doris UTC clock is outside the expiry-guard tolerance")
+        with runtime.check_surface("doris_contract"):
+            # Fixed, bounded metadata reads; these statements are never model tools.
+            rows = await call_query("SHOW PROPERTY", max_rows=30, **connection)
+            properties = {r["Key"]: r["Value"] for r in rows}
+            if any(str(properties.get(k)) != str(v) for k, v in {
+                    "query_timeout": DATABASE_TIMEOUT_SECONDS, "exec_mem_limit": 268435456,
+                    "max_user_connections": 5, "default_workload_group": "revenue_agent"}.items()):
+                raise RuntimeError("Doris reader resource contract mismatch")
+            rows = await call_query("SELECT name AS group_name, max_concurrency AS concurrency, "
+                "max_queue_size AS queue_size, max_memory_percent AS memory_cap "
+                "FROM information_schema.workload_groups WHERE name='revenue_agent'", max_rows=2, **connection)
+            if rows != [{"group_name": "revenue_agent", "concurrency": 2, "queue_size": 0, "memory_cap": "35%"}]:
+                raise RuntimeError("Doris workload-group contract mismatch")
+            context = (await asyncio.to_thread(store.content))["package"]["context"]
+            table = context["table"]
+            rows = await call_query(f"DESCRIBE {table['catalog']}.{table['database']}.{table['name']}",max_rows=65,**connection)
+            if not schema_matches(context["columns"],rows):
+                raise QualificationError("schema","approved_projection_mismatch")
+            started = time.time()
+            rows = await call_query("SELECT CAST(UNIX_TIMESTAMP(NOW(6)) AS STRING) AS epoch_clock", max_rows=1, **connection)
+            observed = float(rows[0]["epoch_clock"])
+            if len(rows) != 1 or not started - 1 <= observed <= time.time() + 1:
+                raise RuntimeError("Doris UTC clock is outside the expiry-guard tolerance")
+
         await asyncio.to_thread(record_check, "executor_contract_check_passed")
 
     model_options = {"max_tokens": gateway.max_output_tokens}

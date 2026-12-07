@@ -28,6 +28,30 @@ from tests.test_business_context import test_directory
 
 
 class ReleaseContracts(unittest.TestCase):
+    def test_recent_stage_observations_are_bounded_and_exclude_exception_content(self):
+        telemetry = Telemetry(Settings(database_url="postgresql+psycopg://unused/unused",
+            dev_identity=True, dev_login_key="x"*32))
+        for _ in range(110):
+            with telemetry.span("query"):
+                pass
+        for _ in range(110):
+            with telemetry.span("http"):
+                pass
+            with telemetry.span("recovery"):
+                pass
+        self.assertTrue(all(item["stage"] == "query" for item in telemetry.recent()))
+        try:
+            with telemetry.span("query", "run-correlation"):
+                raise ValueError("Sensitive SQL, financial values and credentials")
+        except ValueError:
+            pass
+        recent = telemetry.recent()
+        self.assertEqual(len(recent), 30)
+        self.assertEqual(recent[-1]["outcome"], "failed")
+        self.assertEqual(recent[-1]["run_id"], "run-correlation")
+        self.assertNotIn("Sensitive", json.dumps(recent))
+        self.assertTrue(all(set(item) == {"stage", "run_id", "outcome", "duration_ms", "finished_at"} for item in recent))
+
     def test_doris_projection_types_are_verified_without_silent_decimal_truncation(self):
         package,_=load_package()
         columns=package["context"]["columns"]
@@ -133,6 +157,39 @@ class ReleasePersistence(unittest.TestCase):
         with cls.engine.begin() as db:
             db.execute(text('DROP SCHEMA "'+cls.schema+'" CASCADE'))
         cls.engine.dispose()
+
+    def test_service_operations_are_admin_only_bounded_and_content_free(self):
+        owner = "private-"+uuid4().hex
+        for _ in range(21):
+            chat = self.store.create_conversation(owner)
+            self.store.submit(owner, chat["id"], str(uuid4()), "CONFIDENTIAL QUESTION",
+                release="operations-test", blocked_reason="Queries unavailable",
+                traceparent="00-"+"1"*32+"-"+"2"*16+"-01")
+        settings = Settings(database_url=self.base.database_url, dev_identity=True,
+            dev_subject=owner, dev_login_key="local-test-only-"+"x"*32)
+        with TestClient(create_app(settings, self.store), base_url=settings.origin,
+                        client=("127.0.0.1", 1234)) as client:
+            response = client.post("/auth/development", headers={"Origin": settings.origin,
+                "Authorization": "Bearer "+settings.dev_login_key})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(client.get("/api/admin/services").status_code, 403)
+        admin = Settings(database_url=self.base.database_url, dev_identity=True,
+            dev_subject="operations-admin", dev_login_key="local-test-only-"+"x"*32,
+            content_admins=("operations-admin",))
+        with TestClient(create_app(admin, self.store), base_url=admin.origin,
+                        client=("127.0.0.1", 1234)) as client:
+            client.post("/auth/development", headers={"Origin": admin.origin,
+                "Authorization": "Bearer "+admin.dev_login_key})
+            response = client.get("/api/admin/services")
+            self.assertEqual(response.status_code, 200)
+            value = response.json()
+            self.assertEqual(len(value["recent_runs"]), 20)
+            self.assertNotIn("CONFIDENTIAL", response.text)
+            self.assertNotIn(owner, response.text)
+            self.assertNotIn(admin.dev_login_key, response.text)
+            self.assertTrue(all(set(row) == {"id", "state", "created_at", "updated_at", "release",
+                "context_version", "error_code", "query_fingerprint", "trace_id"} for row in value["recent_runs"]))
+            self.assertTrue(all(row["trace_id"] == "1"*32 for row in value["recent_runs"]))
 
     def test_scoped_diagnostic_grant_revoke_expiry_and_audit(self):
         subject = "diagnostic-reader"

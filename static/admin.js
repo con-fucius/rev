@@ -106,8 +106,22 @@ async function loadControl() {
 }
 async function loadServices() {
   const value = await api("/api/admin/services"), t = value.telemetry;
-  $("services").textContent = `${value.release} · Identity: ${value.identity}. Traces ${t.enabled ? "enabled" : "disabled"}; failed ${t.failed_spans}; dropped ${t.dropped_spans}; queue ${t.queued_spans}/${t.queue_capacity}.` +
+  $("services").textContent = `${value.release} · Identity: ${value.identity}. Trace export ${t.enabled ? "configured" : "off"}; exported ${t.exported_spans}; failed ${t.failed_spans}; dropped ${t.dropped_spans}; queue ${t.queued_spans}/${t.queue_capacity}; shutdown unconfirmed ${t.shutdown_unconfirmed_spans}.` +
     (value.model ? ` Model: ${value.model.alias}; input capacity ${value.model.max_input_tokens} tokens; request cap ${value.model.max_input_bytes} bytes; output cap ${value.model.max_output_tokens} tokens.` : " No model configured.");
+  function table(target, columns, rows) {
+    const wrap = document.createElement("div"), table = document.createElement("table"), head = document.createElement("thead"), body = document.createElement("tbody"), title = document.createElement("tr");
+    wrap.className = "table-scroll";
+    columns.forEach(name => { const cell = document.createElement("th"); cell.textContent = name; cell.scope = "col"; title.append(cell); });
+    head.append(title);
+    rows.forEach(values => { const row = document.createElement("tr"); values.forEach(value => { const cell = document.createElement("td"); cell.textContent = value ?? "Unavailable"; row.append(cell); }); body.append(row); });
+    table.append(head, body); wrap.append(table); $(target).replaceChildren(wrap);
+  }
+  const names = {model_route:"Model route discovery (not an inference test)",mcp_route:"MCP tool discovery",doris_contract:"Doris reader, limits, schema and clock"};
+  const surfaces = [["Application", "Responding", "Now", ""], ["PostgreSQL", value.persistence, "Now", ""], ["Native execution", value.execution?.state, "", ""]];
+  Object.entries(names).forEach(([key, label]) => { const check = value.surface_checks[key]; surfaces.push([label,(check?.state || "Not checked")+(check?.error_code ? `: ${check.error_code}` : ""),check?.checked_at ? new Date(check.checked_at*1000).toLocaleString() : "",check?.duration_ms === undefined ? "" : `${check.duration_ms} ms`]); });
+  table("service-surfaces", ["Surface", "Last observed status", "Checked", "Duration"], surfaces);
+  table("recent-runs", ["Run ID", "State", "Last change", "Error", "Trace ID"], (value.recent_runs || []).map(run => [run.id,run.state,new Date(run.updated_at*1000).toLocaleString(),run.error_code || "",run.trace_id || "Tracing was off"]));
+  table("recent-stages", ["Stage", "Run ID", "Outcome", "Duration"], (value.recent_stages || []).slice().reverse().map(stage => [stage.stage,stage.run_id || "",stage.outcome,`${stage.duration_ms} ms`]));
 }
 $("refresh-services").onclick = () => action(loadServices);
 action(async () => {

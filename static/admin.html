@@ -17,5 +17,8 @@
 <section><h2>Revenue queries</h2><p>Only the approved query tool is exposed. Disabling new work does not cancel a running database query.</p>
 <p id="query-status" role="status"></p>
 <label><input id="queries-enabled" type="checkbox"> Allow new revenue queries</label><button id="save-query-control">Apply query control</button></section>
-<section><h2>Service diagnostics</h2><p id="services"></p><button id="refresh-services">Refresh service status</button></section>
+<section><h2>Service diagnostics</h2><p id="services"></p><button id="refresh-services">Refresh service status</button>
+<div id="service-surfaces"></div>
+<h3>Recent requests</h3><p>Operational metadata only. Copy a run or trace ID for investigation. Detailed evidence requires a scoped diagnostic grant.</p><div id="recent-runs"></div>
+<details><summary>Recent stage timings</summary><p>Last thirty samples since this process started. Persistent results and audit remain in PostgreSQL.</p><div id="recent-stages"></div></details></section>
 </main></body></html>

@@ -1,0 +1,26 @@
+name: rev
+x-app: &app
+  image: ${REVENUE_IMAGE:?Set the approved application image}
+  env_file:
+    - path: ${REVENUE_DEPLOY_DIR:?Set the deployment directory}/app.env
+      format: raw
+  volumes:
+    - ${REVENUE_DEPLOY_DIR}/content:/run/revenue/content:ro
+    - ${REVENUE_DEPLOY_DIR}/trust:/run/revenue/trust:ro
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  tmpfs: ["/tmp:rw,nosuid,noexec,size=32m,mode=1777"]
+  mem_limit: 512m
+  cpus: 1
+  stop_grace_period: 45s
+services:
+  migrate:
+    <<: *app
+    command: [sh, -ec, "python manage.py config-check; exec python manage.py migrate"]
+  app:
+    <<: *app
+    restart: unless-stopped
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    ports: [127.0.0.1:8080:8080]

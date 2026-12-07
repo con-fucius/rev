@@ -3,7 +3,7 @@ import logging
 import os
 import threading
 import time
-from collections import Counter
+from collections import Counter, deque
 from contextlib import contextmanager
 from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
 
@@ -21,6 +21,7 @@ class Telemetry:
         self.lock = threading.Lock()
         self.counts, self.seconds = Counter(), Counter()
         self.http_responses = Counter()
+        self.observations = deque(maxlen=100)
         self.exported = self.failed = self.created = self.shutdown_unconfirmed = 0
         self.closed = False
         self.provider = self.reader = self.processor = None
@@ -83,7 +84,8 @@ class Telemetry:
 
     @contextmanager
     def span(self, stage, run_id=None, carrier=None):
-        if stage not in {"http","run","model","query","qualification","queue_accept","recovery"}:
+        if stage not in {"http","run","model","query","qualification","queue_accept","recovery",
+                         "model_route","mcp_route","doris_contract"}:
             raise ValueError("Unknown telemetry stage")
         began, outcome, manager, span = time.monotonic(), "returned", None, None
         if self.provider is not None:
@@ -107,6 +109,9 @@ class Telemetry:
             with self.lock:
                 self.counts[stage,outcome] += 1
                 self.seconds[stage,outcome] += elapsed
+                if stage not in {"http", "recovery"} or outcome == "failed":
+                    self.observations.append({"stage": stage, "run_id": run_id, "outcome": outcome,
+                        "duration_ms": round(elapsed*1000), "finished_at": int(time.time())})
             if manager is not None:
                 try:
                     span.set_attribute("revenue.outcome",outcome)
@@ -149,6 +154,11 @@ class Telemetry:
                 rows.extend([f"revenue_operations_total{labels} {count}",
                     f"revenue_operation_seconds_sum{labels} {self.seconds[stage,outcome]:.6f}"])
         return "\n".join(rows)+"\n"
+
+    def recent(self):
+        """Bounded metadata since process start; durable evidence remains in PostgreSQL."""
+        with self.lock:
+            return list(self.observations)[-30:]
 
     def response(self, status):
         with self.lock:

@@ -19,6 +19,36 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 class PostgreSQLIntegration(unittest.TestCase):
+    def test_internal_metrics_hostname_does_not_grant_user_access(self):
+        settings = Settings(database_url=self.url, dev_identity=True, dev_subject=self.owner,
+            dev_login_key="local-test-key-"+"a"*32, internal_hosts=("app",), metrics_key="m"*32)
+        with TestClient(create_app(settings, self.store), base_url="http://app",
+                        client=("172.20.0.2", 1234)) as client:
+            self.assertEqual(client.get('/metrics').status_code, 404)
+            self.assertEqual(client.get('/metrics', headers={'Authorization':'Bearer '+settings.metrics_key}).status_code, 200)
+            self.assertEqual(client.get('/api/session').status_code, 403)
+            self.assertEqual(client.post('/auth/development', headers={'Origin':settings.origin,
+                'Authorization':'Bearer '+settings.dev_login_key}).status_code, 403)
+            self.assertEqual(client.get('/metrics', headers={'Host':'untrusted',
+                'Authorization':'Bearer '+settings.metrics_key}).status_code, 400)
+
+    def test_local_docker_peer_requires_exact_address_key_and_origin(self):
+        settings = Settings(database_url=self.url, dev_identity=True, dev_subject=self.owner,
+            dev_login_key="local-test-key-"+"a"*32, dev_proxy_ip="172.20.0.1")
+        auth = {"Origin": settings.origin, "Authorization": "Bearer "+settings.dev_login_key}
+        with TestClient(create_app(settings, self.store), base_url=settings.origin,
+                        client=("172.20.0.2", 1234)) as client:
+            self.assertEqual(client.post('/auth/development', headers={**auth,
+                'X-Forwarded-For':'127.0.0.1'}).status_code, 403)
+        with TestClient(create_app(settings, self.store), base_url=settings.origin,
+                        client=("172.20.0.1", 1234)) as client:
+            self.assertEqual(client.post('/auth/development', headers=auth).status_code, 200)
+            self.assertEqual(client.get('/api/session').status_code, 200)
+            self.assertEqual(client.post('/auth/development', headers={**auth,
+                'Authorization':'Bearer invalid'}).status_code, 401)
+            self.assertEqual(client.post('/auth/development', headers={**auth,
+                'Origin':'http://wrong-origin'}).status_code, 403)
+
     @classmethod
     def setUpClass(cls):
         if not (ROOT / ".env").is_file() and not os.getenv("REVENUE_DATABASE_URL"):

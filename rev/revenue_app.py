@@ -81,6 +81,14 @@ def create_app(settings: Settings, store: Store | None = None, *, runtime=None):
         from rev.identity import IdentityVerifier
         verifier = IdentityVerifier(settings)
 
+    def development_peer(request):
+        host = request.client.host if request.client else ""
+        try:
+            return (ipaddress.ip_address(host).is_loopback
+                    or bool(settings.dev_proxy_ip) and host == settings.dev_proxy_ip)
+        except ValueError:
+            return False
+
     @asynccontextmanager
     async def lifespan(app):
         try:
@@ -99,7 +107,7 @@ def create_app(settings: Settings, store: Store | None = None, *, runtime=None):
         "operation_spans": False, "auto_configure": False,
     })
     app.state.store, app.state.settings = store, settings
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=[urlsplit(settings.origin).hostname])
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=[urlsplit(settings.origin).hostname, *settings.internal_hosts])
 
     def public_error(code, status, support=None):
         reference = support or str(uuid4())
@@ -203,12 +211,7 @@ def create_app(settings: Settings, store: Store | None = None, *, runtime=None):
                 session = {"owner":subject,"csrf":csrf}
             request.state.owner = session["owner"]
             return session
-        host = request.client.host if request.client else ""
-        try:
-            loopback = ipaddress.ip_address(host).is_loopback
-        except ValueError:
-            loopback = False
-        if not loopback:
+        if not development_peer(request):
             raise StoreError("development_identity_loopback_only", 403)
         token = request.cookies.get(cookie_name, "")
         if not token:
@@ -276,6 +279,9 @@ def create_app(settings: Settings, store: Store | None = None, *, runtime=None):
     @app.get("/api/admin/services")
     def services(session=Depends(content_admin)):
         return {"release":RELEASE,"telemetry":telemetry.status(),"identity":"development" if settings.dev_identity else "verified_upstream_token",
+                "persistence": "available", "execution": runtime.qualification_status() if runtime is not None else {"state": "unconfigured"},
+                "surface_checks": dict(runtime.surface_checks) if runtime is not None else {},
+                "recent_runs": store.operational_runs(), "recent_stages": telemetry.recent(),
                 "model":{"alias":settings.gateway.model_alias,"max_input_tokens":settings.gateway.max_input_tokens,
                          "max_input_bytes":settings.gateway.max_input_bytes,"max_output_tokens":settings.gateway.max_output_tokens} if settings.gateway else None}
 
@@ -343,11 +349,7 @@ def create_app(settings: Settings, store: Store | None = None, *, runtime=None):
     def development_login(request: Request):
         if not settings.dev_identity:
             raise StoreError("development_identity_disabled", 404)
-        try:
-            loopback = ipaddress.ip_address(request.client.host).is_loopback
-        except (ValueError, AttributeError):
-            loopback = False
-        if not loopback:
+        if not development_peer(request):
             raise StoreError("development_identity_loopback_only", 403)
         value = request.headers.get("authorization", "")
         if not secure_equal(value, "Bearer " + settings.dev_login_key):

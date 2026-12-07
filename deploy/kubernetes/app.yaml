@@ -1,0 +1,53 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: rev
+  labels: {app.kubernetes.io/name: rev, app.kubernetes.io/managed-by: rev-deploy}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app.kubernetes.io/name: rev}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: rev}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 45
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: app
+          image: revenue-agent:source
+          imagePullPolicy: IfNotPresent
+          envFrom: [{secretRef: {name: rev-settings}}]
+          ports: [{name: http, containerPort: 8080}]
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          resources:
+            requests: {cpu: 250m, memory: 256Mi}
+            limits: {cpu: "1", memory: 512Mi}
+          startupProbe:
+            exec: {command: [python, -c, "import os,urllib.parse,urllib.request; host=urllib.parse.urlsplit(os.environ['REVENUE_ORIGIN']).netloc; urllib.request.build_opener(urllib.request.ProxyHandler({})).open(urllib.request.Request('http://127.0.0.1:8080/health/live',headers={'Host':host}),timeout=3).close()"]}
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 48
+          readinessProbe:
+            exec: {command: [python, -c, "import os,urllib.parse,urllib.request; host=urllib.parse.urlsplit(os.environ['REVENUE_ORIGIN']).netloc; urllib.request.build_opener(urllib.request.ProxyHandler({})).open(urllib.request.Request('http://127.0.0.1:8080/health/ready',headers={'Host':host}),timeout=3).close()"]}
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            exec: {command: [python, -c, "import os,urllib.parse,urllib.request; host=urllib.parse.urlsplit(os.environ['REVENUE_ORIGIN']).netloc; urllib.request.build_opener(urllib.request.ProxyHandler({})).open(urllib.request.Request('http://127.0.0.1:8080/health/live',headers={'Host':host}),timeout=3).close()"]}
+            periodSeconds: 30
+            timeoutSeconds: 5
+          volumeMounts:
+            - {name: temporary, mountPath: /tmp}
+            - {name: content, mountPath: /run/revenue/content/context.json, subPath: context.json, readOnly: true}
+            - {name: content, mountPath: /run/revenue/content/reference_cases.json, subPath: reference_cases.json, readOnly: true}
+            - {name: content, mountPath: /run/revenue/content/manifest.json, subPath: manifest.json, readOnly: true}
+            - {name: trust, mountPath: /run/revenue/trust, readOnly: true}
+      volumes:
+        - name: temporary
+          emptyDir: {medium: Memory, sizeLimit: 32Mi}
+        - name: content
+          configMap: {name: rev-content, defaultMode: 0444}
+        - name: trust
+          configMap: {name: rev-trust, optional: true, defaultMode: 0444}

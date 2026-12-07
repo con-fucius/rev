@@ -1,6 +1,7 @@
 """Actual configuration parsing; no services or identity providers are simulated."""
 
 import unittest
+import re
 from pathlib import Path
 
 from rev.app_config import GatewaySettings, Settings
@@ -8,6 +9,35 @@ from tests.test_business_context import test_directory
 
 
 class ConfigurationTests(unittest.TestCase):
+    def test_deployment_template_covers_every_application_setting(self):
+        root = Path(__file__).resolve().parent.parent
+        required = set(re.findall(r'"(REVENUE_[A-Z_]+)"', (root / 'rev/app_config.py').read_text()))
+        entries = re.findall(r'^(REVENUE_[A-Z_]+)=', (root / 'deploy/app.env.example').read_text(), re.MULTILINE)
+        self.assertEqual(set(entries), required)
+        self.assertEqual(len(entries), len(set(entries)))
+
+    def test_internal_hosts_are_explicit_and_otel_bearer_cannot_inject_headers(self):
+        base = dict(database_url="postgresql+psycopg://localhost/db", dev_identity=True, dev_login_key="x"*32)
+        self.assertEqual(Settings(**base, internal_hosts=("app", "rev.rev.svc.cluster.local")).internal_hosts[0], "app")
+        for host in ("*", "*.example.com", "https://app", "app:8080", "app/path"):
+            with self.assertRaises(ValueError):
+                Settings(**base, internal_hosts=(host,))
+        for token in ("header\r\ninjection", "token,other=secret", "Bearer two"):
+            with self.assertRaises(ValueError):
+                Settings(**base, otlp_auth=token)
+
+    def test_development_proxy_is_private_explicit_and_not_valid_for_internal_identity(self):
+        settings = Settings(database_url="postgresql+psycopg://localhost/db", dev_identity=True,
+            dev_login_key="x"*32, dev_proxy_ip="172.20.0.1")
+        self.assertEqual(settings.dev_proxy_ip, "172.20.0.1")
+        for address in ("8.8.8.8", "0.0.0.0", "224.0.0.1", "bad-address"):
+            with self.assertRaises(ValueError):
+                Settings(database_url="postgresql+psycopg://localhost/db", dev_identity=True,
+                    dev_login_key="x"*32, dev_proxy_ip=address)
+        with self.assertRaises(ValueError):
+            Settings(database_url="postgresql+psycopg://localhost/db?sslmode=verify-full",
+                environment="uat", origin="https://revenue.example", dev_proxy_ip="172.20.0.1")
+
     def test_local_file_process_precedence_and_private_representation(self):
         with test_directory() as directory:
             path = Path(directory) / ".env"

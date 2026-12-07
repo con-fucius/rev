@@ -1,0 +1,46 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: rev-migrate
+  labels: {app.kubernetes.io/name: rev-migrate, app.kubernetes.io/managed-by: rev-deploy}
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 240
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, seccompProfile: {type: RuntimeDefault}}
+      initContainers:
+        - name: validate
+          image: revenue-agent:source
+          command: [python, manage.py, config-check]
+          envFrom: [{secretRef: {name: rev-settings}}]
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          resources: {requests: {cpu: 250m, memory: 256Mi}, limits: {cpu: "1", memory: 512Mi}}
+          volumeMounts:
+            - {name: temporary, mountPath: /tmp}
+            - {name: content, mountPath: /run/revenue/content/context.json, subPath: context.json, readOnly: true}
+            - {name: content, mountPath: /run/revenue/content/reference_cases.json, subPath: reference_cases.json, readOnly: true}
+            - {name: content, mountPath: /run/revenue/content/manifest.json, subPath: manifest.json, readOnly: true}
+            - {name: trust, mountPath: /run/revenue/trust, readOnly: true}
+      containers:
+        - name: migrate
+          image: revenue-agent:source
+          command: [python, manage.py, migrate]
+          envFrom: [{secretRef: {name: rev-settings}}]
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          resources: {requests: {cpu: 250m, memory: 256Mi}, limits: {cpu: "1", memory: 512Mi}}
+          volumeMounts:
+            - {name: temporary, mountPath: /tmp}
+            - {name: content, mountPath: /run/revenue/content/context.json, subPath: context.json, readOnly: true}
+            - {name: content, mountPath: /run/revenue/content/reference_cases.json, subPath: reference_cases.json, readOnly: true}
+            - {name: content, mountPath: /run/revenue/content/manifest.json, subPath: manifest.json, readOnly: true}
+            - {name: trust, mountPath: /run/revenue/trust, readOnly: true}
+      volumes:
+        - name: temporary
+          emptyDir: {medium: Memory, sizeLimit: 32Mi}
+        - name: content
+          configMap: {name: rev-content, defaultMode: 0444}
+        - name: trust
+          configMap: {name: rev-trust, optional: true, defaultMode: 0444}

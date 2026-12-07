@@ -7,7 +7,7 @@ SQL/result evidence and user-visible state. No AgentOS HTTP surface is exposed.
 import asyncio
 import logging
 import time
-from contextlib import suppress, nullcontext
+from contextlib import contextmanager, suppress, nullcontext
 
 from agno.agent import Agent
 from agno.db.postgres import PostgresDb
@@ -22,6 +22,7 @@ from agno.run.cancel import acancel_run
 from agno.run.concurrency import get_worker_ownership
 
 from rev.app_store import StoreError
+from rev.report_query import ReportFailure
 
 log = logging.getLogger("revenue")
 
@@ -138,11 +139,31 @@ class NativeRuntime:
         self._qualification_lock = asyncio.Lock()
         self._qualification_problem = None
         self._qualification_checked_at = None
+        self.surface_checks = {}
         agent.execution_available = lambda: self.ready and not self._stopping
 
     def qualification_status(self):
         return {"state": "checking" if self._qualifying else "qualified" if self._qualified else "unavailable",
                 "problem": self._qualification_problem, "checked_at": self._qualification_checked_at}
+
+    @contextmanager
+    def check_surface(self, name):
+        if name not in ("model_route", "mcp_route", "doris_contract"):
+            raise ValueError("Unknown service surface")
+        began = time.monotonic()
+        self.surface_checks[name] = {"state": "checking", "checked_at": int(time.time())}
+        try:
+            with self.telemetry.span(name) if self.telemetry else nullcontext():
+                yield
+        except BaseException as error:
+            self.surface_checks[name].update(state="failed", error_class=type(error).__name__)
+            if isinstance(error, (QualificationError, ReportFailure)):
+                self.surface_checks[name]["error_code"] = error.code
+            raise
+        else:
+            self.surface_checks[name]["state"] = "passed"
+        finally:
+            self.surface_checks[name].update(checked_at=int(time.time()), duration_ms=round((time.monotonic()-began)*1000))
 
     def unavailable(self, stage, code):
         self._qualified = self.ready = False
@@ -181,7 +202,8 @@ class NativeRuntime:
             except BaseException as error:
                 self._qualified = self.ready = False
                 self._qualification_problem = ({"stage": error.stage, "code": error.code}
-                    if isinstance(error, QualificationError) else {"stage": "check",
+                    if isinstance(error, QualificationError) else {"stage": "doris_contract", "code": error.code}
+                    if isinstance(error, ReportFailure) else {"stage": "check",
                     "code": "timeout" if isinstance(error, TimeoutError) else
                     "interrupted" if isinstance(error, asyncio.CancelledError) else "unavailable"})
                 if starting_worker:

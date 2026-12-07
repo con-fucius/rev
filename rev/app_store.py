@@ -308,6 +308,21 @@ class Store:
                 conversations.c.owner == owner).order_by(conversations.c.created_at.desc(),
                                                         conversations.c.id).limit(100)).mappings()]
 
+    def operational_runs(self):
+        """Protected service metadata only, without identities, chat text or result cells."""
+        with self.engine.connect() as db:
+            rows = db.execute(select(runs.c.id, runs.c.state, runs.c.created_at, runs.c.updated_at,
+                runs.c.release, runs.c.context_version, runs.c.error_code, runs.c.query_fingerprint,
+                runs.c.context).order_by(runs.c.updated_at.desc(), runs.c.id).limit(20)).mappings()
+            values = []
+            for row in rows:
+                value = {key: item for key, item in row.items() if key != "context"}
+                parent = row["context"].get("traceparent", "")
+                match = re.fullmatch(r"[0-9a-f]{2}-([0-9a-f]{32})-[0-9a-f]{16}-[0-9a-f]{2}", parent or "")
+                value["trace_id"] = match[1] if match else None
+                values.append(value)
+            return values
+
     def conversation(self, owner, conversation_id):
         with self.engine.connect() as db:
             row = db.execute(select(conversations).where(conversations.c.id == conversation_id,

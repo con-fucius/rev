@@ -8,18 +8,31 @@ One app image serves UI/API and execution. No direct Doris connection, separate 
 
 ## Release status
 
-**0.6.0 final baseline: locally qualified, conditional internal UAT candidate. Production query execution is blocked.** MCP 0.6.1 can replay SQL after connection loss; the app cannot disable that behavior. Do not label production as UAT to bypass the gate. Actual internal identity, model/MCP, approved data, TLS and operational acceptance remain required.
+**0.6.0 published baseline; 0.7.0 deployment/visibility candidate locally qualified. Production query execution is blocked.** MCP 0.6.1 can replay SQL after connection loss; the app cannot disable that behavior. Do not label production as UAT to bypass the gate. Actual internal identity, model/MCP, approved data, TLS and operational acceptance remain required.
 
 Published Linux amd64 image: `revenue-agent:0.6.0-80b671d0877e`, OCI index `sha256:80b671d0877ee1ce35e4f425110a12b5de75e92da55500906faa865a3a8c5c25`. Installed size is about 447 MiB; exported archive about 97 MiB. No model weights are downloaded.
 
-## Prerequisites
+Locally qualified candidate: `revenue-agent:0.7.0-c9de42142b94`, image `sha256:c9de42142b94a20ded4c0a0c044d14e333a9518a81b79173d69314d1f9ba72ce`. It is not published or promoted; the existing 0.6.0 artifact remains unchanged.
 
-- Linux amd64 host with [Docker Engine](https://docs.docker.com/engine/install/), Bash and access to the supplied bundle or platform registry. No host Python/Node is needed to run the image. Building also needs the pinned base image and Python package index.
-- Dedicated PostgreSQL database and least-privilege app principal; internal connections require `sslmode=verify-full` and trusted certificates. Local qualification used PostgreSQL 16.15; the platform's actual version still needs acceptance.
-- Reachable HTTPS LiteLLM model and MCP interfaces, separate scoped keys, registered Doris MCP, and a least-privilege Doris reader. No gateway admin/provider/Doris key belongs in the app. These are platform services, not assumed containers on this PC.
-- Approved business package, company identity contract, public signing keys and any private CAs. Platform owns interactive sign-in/logout, ingress, service provisioning and credentials.
+## Start locally
 
-Provision these services before deploying. The ignored workstation Compose/helpers are not a platform deployment.
+Install Docker Desktop with Linux containers (or Docker Engine + Compose 2.30+ on Linux), using Linux amd64 images. Allow about 20 GB free disk and 6 GiB Docker memory for the full local stack. No model weights, host Python, Node or Kubernetes are needed.
+
+1. Clone this repository and open its directory.
+2. Copy `.env.example` to `.env`; set your Gemini API key. The default model/limits match the qualified development route. Use a free-tier project for synthetic tests.
+3. Windows: `powershell -File deploy/local/start.ps1`. Linux: `bash deploy/local/start.sh`.
+
+Open `http://127.0.0.1:8080`. Paste the generated development key from `.local/demo/app/login-key.txt`. Admin uses the same sign-in. Change `REVENUE_LOCAL_PORT` in `.env` if that port is occupied.
+
+The launcher builds app/MCP images before stopping existing processes, pulls missing service images, prepares fictional data and scoped credentials, initializes storage and starts the five components. First startup can take several minutes. Restart with the same command. Stop with `docker compose -f deploy/local/compose.yaml stop`. Keep `.local/demo` and Docker volumes to retain credentials/chats; do not use `down -v` for an ordinary stop. Local setup uses its own services and development sign-in.
+
+Only edit `.env`. Generated per-service files under `.local/demo` are private state, not additional configuration to maintain. Restarts reload app/gateway/MCP configuration and briefly interrupt active work; databases and saved work remain. Optional public telemetry CA certificates go under `.local/trust/*.pem`; never put private keys there.
+
+## Server and Kubernetes prerequisites
+
+Use existing PostgreSQL, LiteLLM and Doris MCP/Doris services; these deployments start only the app. Supply their approved endpoints/keys/model limits, approved revenue content and company sign-in/trust settings. Doris credentials stay with MCP. No host Python/Node or model weights are required.
+
+The full table name identifies the data location. The content package identifies the date, amount and load-time columns. For an internal table with the same six columns and meanings, reuse the demo mappings, set its actual catalog/database/table and confirm the financial/load definitions. No code change is needed.
 
 ## Configuration
 
@@ -27,7 +40,7 @@ Use one environment configuration: ignored `.env` for development; platform conf
 
 | Variables | Required contract |
 | --- | --- |
-| `REVENUE_ENVIRONMENT`, `REVENUE_ORIGIN` | `uat` or `production`; exact internal HTTPS origin. Production execution remains blocked. |
+| `REVENUE_ENVIRONMENT`, `REVENUE_ORIGIN` | `uat` or `production`; exact internal HTTPS origin. |
 | `REVENUE_DATABASE_URL` | Dedicated `postgresql+psycopg` URL, `sslmode=verify-full`; set libpq's trusted root path when needed. |
 | `REVENUE_CONTENT_PATH` | Read-only approved package directory; required for internal migration. |
 | `REVENUE_IDENTITY_ISSUER`, `REVENUE_IDENTITY_AUDIENCE` | Actual HTTPS issuer and API audience. |
@@ -38,66 +51,34 @@ Use one environment configuration: ignored `.env` for development; platform conf
 | `REVENUE_MODEL_KEY`, `REVENUE_MCP_KEY` | Distinct scoped secrets; approved model/discovery and query-tool access only. |
 | `REVENUE_MODEL_MAX_INPUT_TOKENS`, `REVENUE_MODEL_MAX_INPUT_BYTES`, `REVENUE_MODEL_MAX_OUTPUT_TOKENS` | Explicit endpoint capacity, separately qualified request-byte envelope and output budget. No inferred context window. |
 
-Optional: `REVENUE_MODEL_REASONING_EFFORT` if supported; `REVENUE_CA_BUNDLE` for gateway/OTLP private CA; `REVENUE_CONTENT_ADMINS` for publishers/tool control; `REVENUE_DIAGNOSTIC_USERS` for restricted evidence readers; `REVENUE_METRICS_KEY` for protected scraping; `REVENUE_OTLP_ENDPOINT` (HTTPS traces endpoint) and `REVENUE_OTLP_AUTH` for an existing telemetry destination. `REVENUE_SESSION_SECONDS` defaults to 3600; `REVENUE_TURN_TIMEOUT_SECONDS` defaults to 120 and cannot exceed it.
+`deploy/app.env.example` lists every required and optional app variable. Optional settings cover reasoning effort, CA trust, explicit internal hostnames for probes/scrapes, admin/diagnostic readers, metrics and an existing HTTPS OTLP destination. No wildcard hostnames. Sessions default to 3600 s; turns default to 120 s and cannot exceed 120 s.
 
 Development only: `REVENUE_ENVIRONMENT=development`, loopback origin, `REVENUE_DEV_IDENTITY=1`, an operator-generated `REVENUE_DEV_LOGIN_KEY` of at least 32 characters, and `REVENUE_DEV_SUBJECT`. Never expose development identity internally. Secrets are not supplied by the repository.
 
-## Container setup and startup
+## Deploy with existing services
 
-The commands below run on the receiving **Linux host**, not this workstation. No `.local` files are required.
+Build this checkout (`docker build --platform linux/amd64 -t revenue-agent:source .`), import a supplied image archive, or pull the approved registry digest. Git contains source, not image archives or secrets. Each new build requires qualification before promotion.
 
-**Acquire the application image using one route:**
+Create one operator-owned directory outside Git:
 
-1. Supplied release bundle: from its directory run `sha256sum -c SHA256SUMS`, then `docker load --input revenue-agent-image.tar`. Set `REVENUE_IMAGE=revenue-agent:0.6.0-80b671d0877e`.
-2. Platform registry: set `REVENUE_IMAGE` to its approved fully qualified digest reference, then run the following. The local release tag is not published on Docker Hub.
+- `app.env`: copy `deploy/app.env.example`, fill required values and any optional settings. Use Docker `KEY=value`, no `export` or surrounding quotes; restrict file access.
+- `content/`: approved `context.json`, `reference_cases.json` and `manifest.json`.
+- `trust/`: public `identity.jwks.json` and any CA certificates. Keep an empty directory if unused. Files must be readable by container UID10001.
 
-   ```bash
-   : "${REVENUE_IMAGE:?Set the approved registry image digest}"
-   docker image inspect "$REVENUE_IMAGE" >/dev/null 2>&1 || docker pull --platform linux/amd64 "$REVENUE_IMAGE"
-   ```
+Set `REVENUE_CONTENT_PATH=/run/revenue/content`, identity JWKS `/run/revenue/trust/identity.jwks.json`, and any gateway/OTLP CA path under `/run/revenue/trust`. PostgreSQL's `sslmode=verify-full` uses libpq's own CA setting in the database connection configuration.
 
-3. Source build: run `docker build --platform linux/amd64 --pull -t revenue-agent:source .`, then set `REVENUE_IMAGE=revenue-agent:source`. Docker pulls the pinned base if missing. A rebuild is a new candidate; do not treat it as the frozen qualified artifact.
+Set `REVENUE_IMAGE` to the actual image reference and `REVENUE_DEPLOY_DIR` to that absolute directory. Then choose one deployment:
 
-Platform imports/pushes the supplied image to its registry and records the returned digest. The release manifest distinguishes the OCI index, platform manifest and config digests; all referenced archive blobs were verified.
+| Target | Start command | Access |
+| --- | --- | --- |
+| Linux Docker server | `docker compose -f deploy/server.yaml up -d --wait --force-recreate` | App binds `127.0.0.1:8080`; connect the host's authenticated HTTPS reverse proxy. |
+| Kubernetes | Set `REVENUE_KUBE_CONTEXT` and optionally `REVENUE_NAMESPACE` (default `rev`), then `bash deploy/kubernetes/apply.sh` | Connect the company's authenticated HTTPS ingress to Service `rev:80`. |
 
-**Prepare configuration outside the checkout.** Set `REVENUE_DEPLOY_DIR` to an absolute operator-owned directory containing:
+The Kubernetes wrapper applies and validates configuration, runs a bounded migration Job and starts one app replica. Updates stop the previous owned replica first; overlapping app replicas are unsupported. The Deployment uses `Recreate`, UID 10001, read-only root, dropped capabilities, no service-account token, bounded resources, health probes and 45 s shutdown grace. Platform supplies internal ingress/SSO.
 
-- `app.env`: actual Docker `KEY=value` entries, with no `export` or surrounding quotes; restrict the file to its operator. No example credentials or guessed endpoints.
-- `content/`: reviewed `context.json`, `reference_cases.json` and `manifest.json`.
-- `identity.jwks.json`: reviewed public signing keys.
-- `certs/`: approved CA files if needed; create an empty directory when unused.
+Before updating either target, preserve the previous image/config/content and a verified PostgreSQL backup. Stop the standalone app before changing image/config: `docker compose -f deploy/server.yaml stop app`. A failed Kubernetes migration leaves the app stopped; restore the previous reviewed configuration/image and a compatible database before restarting. Do not delete persistent volumes or silently retry uncertain financial execution.
 
-Set container paths in `app.env`: content `/run/revenue/content`, JWKS `/run/revenue/identity.jwks.json`, and certificates beneath `/run/revenue/certs`. Mounted files must be readable by UID/GID 10001. The gateway CA setting does not configure PostgreSQL's libpq trust; supply its certificate path separately in the database URL/configuration. Do not print resolved configuration or place secrets in command arguments.
-
-**Migrate explicitly, then start one instance:**
-
-```bash
-set -euo pipefail
-: "${REVENUE_IMAGE:?Acquire the application image first}"
-: "${REVENUE_DEPLOY_DIR:?Set the absolute deployment configuration directory}"
-test -f "$REVENUE_DEPLOY_DIR/app.env"
-test -f "$REVENUE_DEPLOY_DIR/content/manifest.json"
-test -f "$REVENUE_DEPLOY_DIR/identity.jwks.json"
-test -d "$REVENUE_DEPLOY_DIR/certs"
-docker network inspect revenue-app >/dev/null 2>&1 || docker network create revenue-app
-common=(
-  --network revenue-app --read-only --cap-drop ALL --security-opt no-new-privileges
-  --memory 512m --cpus 1 --tmpfs /tmp:rw,nosuid,noexec,size=32m,mode=1777
-  --env-file "$REVENUE_DEPLOY_DIR/app.env"
-  --mount "type=bind,src=$REVENUE_DEPLOY_DIR/content,dst=/run/revenue/content,readonly"
-  --mount "type=bind,src=$REVENUE_DEPLOY_DIR/identity.jwks.json,dst=/run/revenue/identity.jwks.json,readonly"
-  --mount "type=bind,src=$REVENUE_DEPLOY_DIR/certs,dst=/run/revenue/certs,readonly"
-)
-docker run --rm "${common[@]}" "$REVENUE_IMAGE" python manage.py migrate
-docker run --detach --name revenue-agent --restart unless-stopped --stop-timeout 45 \
-  --publish 127.0.0.1:8080:8080 "${common[@]}" "$REVENUE_IMAGE"
-```
-
-Migration creates app schema 3/native tables; web startup never migrates. Use a fresh dedicated database for the first internal deployment. Do not start this source against schema 2.
-
-The loopback publication requires an ingress/reverse proxy on the host. A containerized ingress must share the chosen network and route to `revenue-agent:8080`. Kubernetes uses the platform's normal manifests, one replica with `Recreate`, UID10001, read-only root, dropped capabilities, no service-account token, bounded temporary storage and at least 45s termination grace. No overlapping replicas are qualified. The 512MiB/1CPU bounds passed local tests; internal capacity is not established.
-
-Check `/health/live` and `/health/ready` using the configured origin/Host. Allow at least 120 s for cold startup; a constrained import took about 91 s. Readiness 200 can mean **saved-work access only**. Verify query capability in admin and enable after acceptance. Failed qualification needs explicit recheck; blocked requests never execute automatically.
+Use a fresh dedicated PostgreSQL database for the first internal deployment. Explicit migration prepares schema 3/native tables; app startup does not migrate. Allow up to 240 s for cold startup/migration. Readiness 200 can mean saved-work access only. Verify query qualification in admin and enable queries after acceptance.
 
 Executor qualification requires Doris reader properties `query_timeout=10`, `exec_mem_limit=268435456`, `max_user_connections=5`, `default_workload_group=revenue_agent`; that group's concurrency 2, queue 0 and memory 35%; approved schema visibility and clock agreement within 1 s. The database owner must approve these settings. Qualify any different contract before changing the checks. Gateway HTTPS does not prove encryption on its MCP/Doris legs.
 
@@ -110,15 +91,15 @@ The approved package has two parts:
 | Structured JSON: `context` and `reference_cases` | Approved table/columns, metric and reporting rules, load evidence and independent reference calculations. |
 | `supporting_text`, imported from Markdown/TXT or edited in Package JSON | Business knowledge such as terminology, revenue-category explanations and reporting guidance. The model receives activated text alongside the approved schema and definitions when answering. |
 
-**Markdown/TXT is functional agent knowledge, not a visual theme.** Its text is stored in the versioned package and supplied as reference context. Markdown headings/lists remain text for the model; the app does not render or execute Markdown/HTML. Import does not modify table bindings, permissions, metric rules or reference cases; the document is reference material, not configuration.
+Markdown/TXT becomes versioned business knowledge supplied to the model. Headings/lists remain text; the app does not render or execute Markdown/HTML. Import cannot change table bindings, permissions, arithmetic or reference cases.
 
-Internal bootstrap packages use `environment: internal`, `synthetic: false`, an approved table binding, DECIMAL revenue/KES semantics and independent reference values. Their manifest checksums exactly `context.json` and `reference_cases.json`. Bind actual date/amount/watermark columns; live MCP `DESCRIBE` must match the approved projection. The fictional Kenya fixture is not an internal schema or definition source.
+Internal bootstrap packages use `environment: internal`, `synthetic: false`, an approved table binding, DECIMAL revenue/KES semantics and independent reference values. The manifest records checksums for exactly `context.json` and `reference_cases.json`. Bind actual date/amount/watermark columns; live MCP `DESCRIBE` must match the approved projection.
 
 The core prompt reads `catalog.database.table`, physical columns and semantic bindings from each run's accepted package. Different table/column names do not require a prompt edit; a real renamed-table/column integration passed. Daily-chart aliases `revenue_date`/`net_revenue` are output names. Types, date encoding, grain and metric semantics still require qualification; column count alone is insufficient. Rebinding is a reviewed deployment, not an unrestricted admin edit.
 
 **Admin workflow:** open `/admin` → “Replace supporting text from Markdown/TXT” → review Package JSON → save a version → activate it. Import replaces only `supporting_text` in the unsaved editor draft; other JSON fields stay unchanged. Saving does not change active content. Activation applies to new requests; existing runs retain their accepted version and saved answers are not rewritten. Select an earlier version and activate it to roll back.
 
-Only UTF-8 `.md`/`.txt` are accepted, with an optional UTF-8 BOM; no DOCX. Limits: **32,000 file bytes, 12,000 Unicode characters and 32,000 bytes for the complete validated package**. Blank files, malformed UTF-8, binary controls, oversized content and invalid editor JSON are rejected without truncating content or replacing the draft. PostgreSQL stores the versioned text, not the original file. No additional dependency, service or schema migration is required.
+Only UTF-8 `.md`/`.txt` are accepted, with an optional UTF-8 BOM; no DOCX. Limits: **32,000 file bytes, 12,000 Unicode characters and 32,000 bytes for the complete validated package**. Blank files, malformed UTF-8, binary controls, oversized content and invalid editor JSON are rejected without truncating content or replacing the draft. PostgreSQL stores versioned text, not the original file.
 
 Admin uses the same sign-in plus `REVENUE_CONTENT_ADMINS` authorization, not a second key. Core system-prompt logic is code-controlled; the app loads no separate Agno skill bundle and has no skill-file editor. Changes to those surfaces require code review, tests and a release. Secrets and endpoints remain deployment-managed.
 
@@ -127,6 +108,20 @@ Snapshot mode requires approved completeness dates, watermark and expected rows/
 **Context capacity and warnings — required UAT check:** request bytes are enforced before inference; token capacity is metadata, not an exact provider tokenizer. Qualify each endpoint with instructions, tools/schema, history, largest supported result context, output/reasoning allowance and long-chat follow-ups. Test the smallest approved window and over-limit failure path. An alias change does not establish 16K/262K/1M compatibility. Oversize input fails safely; its current user-facing explanation is generic.
 
 Before production approval, verify company sign-in/refresh/logout and cross-user denial; actual model tool calling and limits; approved MCP permissions/timeout/replay behavior; independently expected totals, MoM, grouped revenue, 30-day charts, clarification and follow-ups; freshness; TLS/routing/residency; platform load/security, audit retention, alerts, restore and ownership. Local synthetic success is not internal acceptance. The deferred OS image scan still requires an explicit disposition.
+
+## Visibility
+
+Open `/admin` → Service diagnostics. It shows identity, PostgreSQL, model/MCP discovery, the Doris permission/schema/deadline contract, trace delivery, the latest 20 run summaries and 30 useful stage timings. Successful polling does not displace query timings. Status is the last observed check; discovery is not inference. Recent timings reset on restart; run/audit evidence remains durable.
+
+Set `REVENUE_OTLP_ENDPOINT`, optional `REVENUE_OTLP_AUTH` and CA trust to send app spans to existing monitoring. Run IDs and trace IDs join queue, model, query and recovery stages. The local launcher also configures native gateway tracing when this endpoint is set.
+
+For an existing **LiteLLM 1.108.23** gateway, place `deploy/observability/gateway_telemetry.py` beside its config and include `gateway_telemetry.callback` in `litellm_settings.callbacks`. Set `OTEL_EXPORTER=otlp_http`, `OTEL_ENDPOINT` to the complete HTTPS `/v1/traces` URL, `OTEL_EXPORTER_OTLP_CERTIFICATE` to its trusted public CA bundle, and optional `REVENUE_OTLP_AUTH`. Keep `turn_off_message_logging: true`, disable spend/error payload logs and do not also enable the unfiltered `otel` callback. This small adapter retains native tracing and strips free-form attributes, events and exception text before export. It is pinned to that gateway release; qualify other releases separately.
+
+Merge `deploy/observability/prometheus.yaml` into existing Prometheus, changing targets and private credential/CA mounts for that environment. It scrapes app, native gateway, Doris FE and BE; restrict native Doris metrics to the monitoring network. Gateway configuration needs `callbacks: [prometheus, gateway_telemetry.callback]` and `require_auth_for_metrics_endpoint: true` under `litellm_settings` when tracing is enabled. Use separate app/gateway metrics credentials; the gateway credential needs only `/metrics`. Local key files and public CA are generated under `.local/demo/setup/` for an operator to mount privately.
+
+Monitor scrape failures, failed query/model stages, 5xx responses, trace failures/drops and sustained gateway created-versus-exported/failed span gaps after its queue drains. The gateway's queue is bounded at 256 spans; export timeout is 2 s. Alert thresholds and destinations belong to the platform's existing monitoring. No collector, Prometheus or Grafana server is bundled.
+
+Gateway MCP spans cover the call boundary. Unchanged MCP 0.6.1 does not provide a verified Doris execution-ID/cancellation/replay trace; native Doris metrics are aggregate. Investigate selected runs through scoped diagnostic evidence and protected database audit/profile access. Do not ship raw service logs into general telemetry or infer cancellation from a completed trace.
 
 ## Operation and recovery
 
@@ -150,7 +145,7 @@ Operator commands run from the same image/configuration as the app:
 
 Identifiers/paths above are operator arguments, not supplied credentials. Diagnostic reads use authenticated `/api/diagnostics/runs/RUN_UUID`; `/metrics` uses its separate bearer key. Protect evidence access and backups; define retention/tamper protection with the audit owner.
 
-Before upgrading, retain the previous registry digest/config/content and a verified PostgreSQL backup. Drain one instance (`docker stop --time 45 revenue-agent` for standalone Docker). Failed first deployment: stop the candidate, preserve evidence and restore predeployment state if needed; no prior internal app is assumed. Later rollback requires compatible old code/schema or restoration of its matching backup into a separate target. Content rollback is not code/schema rollback. One replica provides recovery, not uninterrupted availability.
+For a failed first deployment, stop the candidate and preserve evidence before restoring predeployment state. Later rollback requires compatible old code/schema or restoration of its matching backup into a separate target. Content rollback is not code/schema rollback. One replica provides recovery, not uninterrupted availability.
 
 ## Known findings and version boundaries
 
@@ -165,12 +160,14 @@ These findings remain part of the handoff; successful HTTP/discovery alone is ne
 | **Doris MCP 1.0.0** — commit `953c3b6c5bbabb297f3ca625a42912c93dc06471` | Discovery passed; execution rejected official `doris version doris-4.1.5-release-917b20be838` as `CHILD_CAPABILITY_UNAVAILABLE / DORIS_VERSION_UNKNOWN`. Release and reviewed upstream `37f26e542ea476b6da81ae66e48d41dd2284d8f4` rejected `-release-`. Wrong database selection is not the cause; renaming DB/image/container cannot change read-only build metadata. No qualified upstream fix/patch/spoof adopted. Another build still needs real execution qualification. |
 | MCP 1.0.0 contract/TLS | Hierarchical tools differ from 0.6.1; flat formal query tool is `doris_query_execute_query`, with catalog/database/parameters, `timeout_ms` and structured status/warnings/truncation. Formal Decimal values are strings; the legacy float helper is not a proven formal-route defect. Reviewed pool/probe code lacked supported DB TLS wiring; client timeout/connection close did not prove cancellation or verified status/result recovery. Newer does not establish replay/TLS fixes. Keep its SDK/dependencies/diagnostics separate. |
 | LiteLLM | Windows 1.112.1 failed Prisma import; Windows 1.108.23 failed database-backed work. Official Linux nonroot 1.108.23 LTS passed scoped model/MCP controls without a patch/extra gateway. A route is not a free model; free-tier RPM429 is not automatically retried. |
+| LiteLLM 1.108.23 tracing | Native `turn_off_message_logging` still exported SQL under `metadata.mcp_tool_call_metadata`. The supplied metadata-only exporter removed it in real joined traces and error-canary tests. Native OTLP header parsing does not percent-decode Bearer spaces; the adapter supplies structured headers. `/metrics` redirects to authenticated `/metrics/`; the scrape uses the latter. |
 | Doris 4.1.5 | Full FE+BE image passed reads, permission denials, persistence and query deadlines. An MCP-only image is not a database. Constrained startup needed bounded JVM/thread pools; smaller images remain unqualified. No external VeloDB integration was established. |
 | Agno 3.2.1 | Native queue/history are used, with four recent runs/four historical tool calls. Summaries and LLM result compression stay off: summaries add inference and may lose detail; enabling summaries does not replace history automatically. Checkpoints/stream resume do not establish external SQL execution certainty. Native API upgrades require requalification. |
 | App/telemetry fixes | SDK trace flags `03` rejected by ledger: fixed/tested. Unsolicited prior-year period from comparison wording: fixed/exact scope reverified. Stale admin “Checking”: fixed. Narration feedback shortened after measured failures, retaining saved-cell grounding. |
 | Packaging/availability | A local containerd image ID may identify the OCI index rather than config. Archive descriptors/blobs and all 22 runtime files were verified. Readiness can preserve saved work during inference/MCP outage; it is not proof of query access. Cold startup, schema migration and content rollback are distinct from HTTP/request deadlines and binary rollback. |
+| Deployment | Python3.13 gateway TLS required CA key usage/SKI/AKI and leaf AKI; no verification bypass. Docker development login needs its explicit private NAT peer, never forwarded identity. Kubernetes content uses individual read-only file mounts because projected ConfigMap symlinks correctly fail the reviewed-directory check. Local Kubernetes 1.36 testing needed a cgroup-v1 compatibility setting; production manifests contain no such override. |
 
-To check an internal Doris build, its SQL operator can run `SELECT @@version_comment AS doris_build, DATABASE() AS selected_database;` and `SHOW DATABASES;`. Share only the full build string and approved database name, never host credentials. Changing database selection does not repair the1.0.0 parser.
+To check an internal Doris build, its SQL operator can run `SELECT @@version_comment AS doris_build, DATABASE() AS selected_database;` and `SHOW DATABASES;`. Share only the full build string and approved database name, never host credentials. Changing database selection does not repair the 1.0.0 parser.
 
 Qualified development pins: Python 3.12 base (digest in Dockerfile), Agno 3.2.1, PostgreSQL 16.15, LiteLLM 1.108.23 LTS, Doris 4.1.5 and unchanged MCP 0.6.1. MCP source remains untouched. Production service owners must qualify their actual releases/configuration; these are not blanket endorsements of older versions.
 
@@ -178,9 +175,13 @@ Qualified development pins: Python 3.12 base (digest in Dockerfile), Agno 3.2.1,
 
 Source layout: `rev/` contains the application, `static/` its UI, `content/` the synthetic seed, `tests/` the test suite, and `scripts/` development utilities. `manage.py` is the operator entry point. Private workstation provisioning, notes, generated data and evidence stay under ignored `.local/`.
 
-The published image predates this repository reorganization. Source builds use `rev.revenue_app:configured_app`; `python manage.py ...` commands are unchanged. The reorganized source passed the suites below, plus 22 actual-service clarification/content-publication checks.
+Source builds use `rev.revenue_app:configured_app`; `python manage.py ...` commands are unchanged.
 
-The final baseline passed **85 Python tests without skips, five JavaScript import tests and 25 Linux-image checks**. Image checks cover a real model→gateway→MCP→Doris 30-day report, independent Decimal values, migration, image restrictions, SIGTERM/restart without redispatch and PostgreSQL dump/restore. Browser checks cover Markdown/TXT import, exact persistence, activation/rollback and invalid-file draft preservation. Retained baseline evidence covers renamed-table binding, MoM/clarification/publication, chart/layout/exports, outages, active-query shutdown and control races. These are local synthetic checks, not internal acceptance. All 63 image distributions matched constraints with zero known Python advisories at qualification. The OS scan remains deferred after Docker Scout required sign-in.
+The current candidate passed **92 Python tests without skips, five JavaScript import tests and 25 Linux-image checks**. The image checks cover real model→gateway→MCP→Doris results against an independent Decimal calculation, migration, exact 23-file/63-distribution inventory, restrictions, SIGTERM/restart without redispatch and PostgreSQL backup/restore. All pinned app distributions matched constraints; prior advisory qualification found zero known Python advisories. The OS scan remains user-deferred.
+
+Actual deployment checks cover fresh local startup/repeat startup with preserved credentials, server Compose startup/restart and Kubernetes migration, real 30-day report and redeployment with preserved saved results/dispatch counts. Real HTTPS/authenticated telemetry checks joined app/gateway/MCP traces, excluded SQL/secrets/financial payloads and exercised all four metrics targets. Stopping the collector preserved saved-result access and service qualification while both app and gateway counted export failures. These are local synthetic integrations, not company identity or internal-service acceptance.
+
+Retained baseline evidence covers renamed-table binding, MoM/clarification/content publication, chart/layout/exports, outages, active-query shutdown, control races and browser Markdown/TXT import/persistence/activation/rollback/error handling. Those browser checks were not rerun wholesale for this deployment task.
 
 For source checks use Python 3.12 and a virtual environment; install `python -m pip install -r requirements-dev.txt`. Configure a **dedicated development PostgreSQL database** with `REVENUE_DATABASE_URL`; tests create/drop isolated schemas and require schema-creation permission. Run:
 

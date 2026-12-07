@@ -1,0 +1,8 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: rev
+  labels: {app.kubernetes.io/name: rev}
+spec:
+  selector: {app.kubernetes.io/name: rev}
+  ports: [{name: http, port: 80, targetPort: http}]

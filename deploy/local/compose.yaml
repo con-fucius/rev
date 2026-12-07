@@ -1,0 +1,186 @@
+name: rev-local
+x-setup: &setup
+  image: revenue-agent:development
+  user: "${LOCAL_UID:-10001}:${LOCAL_GID:-10001}"
+  entrypoint: [python, /operator/setup.py]
+  volumes:
+    - ./setup.py:/operator/setup.py:ro
+    - ../../.local/demo:/state
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  read_only: true
+  tmpfs: ["/tmp:rw,nosuid,noexec,size=32m,mode=1777"]
+  networks: [private]
+services:
+  prepare:
+    <<: *setup
+    profiles: [prepare]
+    command: [prepare]
+    env_file:
+      - path: ../../.env
+        format: raw
+    volumes:
+      - ./setup.py:/operator/setup.py:ro
+      - ../../scripts/generate_telecom_fixture.py:/fixture.py:ro
+      - ../observability/gateway_telemetry.py:/gateway_telemetry.py:ro
+      - ../../.local/demo:/state
+      - ../../.local/trust:/extra-trust:ro
+  status:
+    <<: *setup
+    profiles: [prepare]
+    command: [status]
+    volumes:
+      - ./setup.py:/operator/setup.py:ro
+      - ../../.local/demo/app:/state/app:ro
+  postgres:
+    image: postgres@sha256:f4610795587492cd4fb887c2dc3de301b813278bb6f616992061141b5f15ac36
+    env_file:
+      - path: ../../.local/demo/postgres/service.env
+        required: false
+        format: raw
+    volumes: [postgres:/var/lib/postgresql/data]
+    networks: [private]
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U postgres -d postgres]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+    mem_limit: 384m
+    cpus: 1
+    stop_grace_period: 30s
+  database-init:
+    <<: *setup
+    command: [database]
+    depends_on:
+      postgres: {condition: service_healthy}
+  doris:
+    image: apache/doris@sha256:50b67409cd81501c75004f035f265bd8e5d2696d1c26e94f6bd5cd3d5dd8bf68
+    platform: linux/amd64
+    environment:
+      FE_HEAP: 1024m
+      BE_HEAP: 256m
+      BE_CONFIG_EXTRA: |-
+        mem_limit = 50%
+        brpc_num_threads = 8
+        brpc_heavy_work_pool_threads = 8
+        brpc_light_work_pool_threads = 8
+        brpc_arrow_flight_work_pool_threads = 2
+        webserver_num_workers = 4
+    ulimits:
+      nofile: {soft: 65536, hard: 65536}
+    volumes:
+      - doris-meta:/opt/apache-doris/fe/doris-meta
+      - doris-data:/opt/apache-doris/be/storage
+    networks: [data]
+    mem_limit: 3g
+    cpus: 2
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    stop_grace_period: 45s
+  doris-init:
+    image: apache/doris@sha256:50b67409cd81501c75004f035f265bd8e5d2696d1c26e94f6bd5cd3d5dd8bf68
+    user: "${LOCAL_UID:-10001}:${LOCAL_GID:-10001}"
+    entrypoint: [/bin/bash, -ec]
+    command:
+      - >-
+        if ! mysql --defaults-extra-file=/setup/client.cnf -h doris -P9030 -u root -e 'SELECT 1' >/dev/null 2>&1; then
+          mysql -h doris -P9030 -u root </setup/password.sql >/dev/null 2>&1;
+        fi;
+        mysql --defaults-extra-file=/setup/client.cnf -h doris -P9030 -u root </setup/data.sql >/dev/null 2>&1
+    volumes: [../../.local/demo/doris:/setup:ro]
+    networks: [data]
+    depends_on:
+      doris: {condition: service_healthy}
+    mem_limit: 128m
+    cpus: 1
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+  doris-mcp:
+    image: revenue-doris-mcp:local
+    build: ./mcp
+    init: true
+    env_file:
+      - path: ../../.local/demo/mcp/service.env
+        required: false
+        format: raw
+    networks: [data, private]
+    depends_on:
+      doris-init: {condition: service_completed_successfully}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:rw,nosuid,size=64m,mode=1777
+      - /app/logs:rw,nosuid,size=32m,mode=1777
+      - /app/data:rw,nosuid,size=16m,mode=1777
+      - /app/config:rw,nosuid,size=16m,mode=1777
+    mem_limit: 512m
+    cpus: 1
+    stop_grace_period: 15s
+  gateway:
+    image: ghcr.io/berriai/litellm-non_root@sha256:0e7bd1769216fa9894d24cad48d4896466b50905b2a69009de81034f9cd5af1b
+    platform: linux/amd64
+    user: "${LOCAL_UID:-10001}:${LOCAL_GID:-10001}"
+    init: true
+    env_file:
+      - path: ../../.local/demo/gateway/service.env
+        required: false
+        format: raw
+    environment:
+      HOME: /tmp
+      XDG_CACHE_HOME: /tmp/cache
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
+      LITELLM_TELEMETRY_DISABLED: "true"
+      DO_NOT_TRACK: "1"
+      DISABLE_ADMIN_UI: "true"
+      LITELLM_LOG: ERROR
+    volumes: [../../.local/demo/gateway:/config:ro]
+    command: [--config, /config/config.yaml, --host, 0.0.0.0, --port, "4000", --num_workers, "1", --ssl_certfile_path, /config/server.crt, --ssl_keyfile_path, /config/server.key]
+    networks: [private]
+    depends_on:
+      database-init: {condition: service_completed_successfully}
+    read_only: true
+    tmpfs: ["/tmp:rw,nosuid,size=128m,mode=1777"]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    healthcheck:
+      test: [CMD, python, -c, "import ssl,urllib.request; urllib.request.build_opener(urllib.request.ProxyHandler({}),urllib.request.HTTPSHandler(context=ssl.create_default_context(cafile='/config/ca.pem'))).open('https://localhost:4000/health/liveliness',timeout=3).close()"]
+      interval: 5s
+      timeout: 5s
+      start_period: 120s
+      retries: 30
+    mem_limit: 1g
+    cpus: 1
+    stop_grace_period: 30s
+  connect:
+    <<: *setup
+    command: [connect]
+    depends_on:
+      gateway: {condition: service_healthy}
+      doris-mcp: {condition: service_healthy}
+  app:
+    image: revenue-agent:development
+    build: {context: ../..}
+    env_file:
+      - path: ../../.local/demo/app/service.env
+        required: false
+        format: raw
+    volumes: [../../.local/demo/app/ca.pem:/run/rev/ca.pem:ro]
+    ports: ["127.0.0.1:${REVENUE_LOCAL_PORT:-8080}:8080"]
+    networks: [private]
+    depends_on:
+      connect: {condition: service_completed_successfully}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: ["/tmp:rw,nosuid,noexec,size=32m,mode=1777"]
+    mem_limit: 512m
+    cpus: 1
+    stop_grace_period: 45s
+networks:
+  data: {internal: true}
+  private: {}
+volumes:
+  postgres:
+  doris-meta:
+  doris-data:

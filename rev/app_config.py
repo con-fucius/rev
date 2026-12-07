@@ -1,6 +1,8 @@
 """Fail-closed environment configuration. Production authentication is not invented."""
 
 import os
+import ipaddress
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -8,7 +10,7 @@ from urllib.parse import urlsplit
 from dotenv import dotenv_values
 
 ROOT = Path(__file__).resolve().parent.parent
-RELEASE = "0.6.0"
+RELEASE = "0.7.0"
 BLOCKED = ("New revenue queries are unavailable. Your request is saved. "
            "Start a new request after service is available; "
            "this request will not run automatically.")
@@ -88,6 +90,8 @@ class Settings:
     dev_identity: bool = False
     dev_subject: str = "developer"
     dev_login_key: str = field(default="", repr=False)
+    dev_proxy_ip: str = ""
+    internal_hosts: tuple[str, ...] = ()
     origin: str = "http://127.0.0.1:8080"
     session_seconds: int = 3600
     turn_timeout_seconds: int = 120
@@ -114,6 +118,10 @@ class Settings:
         parsed = urlsplit(self.origin)
         if parsed.path or parsed.query or parsed.fragment or parsed.username or not parsed.hostname:
             raise ValueError("Origin must contain only scheme, host and optional port")
+        if (not isinstance(self.internal_hosts, tuple) or len(self.internal_hosts) > 10 or any(
+                not isinstance(host, str) or not re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9.-]{0,251}[a-zA-Z0-9])?", host)
+                for host in self.internal_hosts)):
+            raise ValueError("Internal hosts must be explicit DNS names or IPv4 addresses; wildcards are not allowed")
         if not self.database_url.startswith("postgresql+psycopg://"):
             raise ValueError("PostgreSQL URL required")
         if self.environment != "development":
@@ -132,6 +140,13 @@ class Settings:
                 raise ValueError("Development identity requires loopback and a server-held login key")
         elif parsed.scheme != "https":
             raise ValueError("Non-development identity requires HTTPS")
+        if self.dev_proxy_ip:
+            try:
+                peer = ipaddress.ip_address(self.dev_proxy_ip)
+            except ValueError:
+                raise ValueError("Invalid local Docker proxy address") from None
+            if not self.dev_identity or not peer.is_private or peer.is_unspecified or peer.is_multicast:
+                raise ValueError("A development Docker proxy must be a private IP and cannot enable internal identity")
         if any((self.identity_issuer, self.identity_audience, self.identity_jwks_path)):
             issuer = urlsplit(self.identity_issuer)
             if (issuer.scheme != "https" or not issuer.hostname or issuer.username or issuer.password or issuer.query or issuer.fragment
@@ -148,6 +163,8 @@ class Settings:
             if (endpoint.scheme != "https" or not endpoint.hostname or endpoint.username or endpoint.password
                     or endpoint.query or endpoint.fragment):
                 raise ValueError("Trusted HTTPS OTLP endpoint required")
+        if self.otlp_auth and (len(self.otlp_auth) > 4096 or not re.fullmatch(r"[A-Za-z0-9._~+/-]+=*", self.otlp_auth)):
+            raise ValueError("Invalid REVENUE_OTLP_AUTH bearer token")
 
     @property
     def organization_identity(self):
@@ -180,6 +197,8 @@ class Settings:
             dev_identity=flag(values, "REVENUE_DEV_IDENTITY"),
             dev_subject=values.get("REVENUE_DEV_SUBJECT", "developer"),
             dev_login_key=values.get("REVENUE_DEV_LOGIN_KEY", ""),
+            dev_proxy_ip=values.get("REVENUE_DEV_PROXY_IP", ""),
+            internal_hosts=tuple(v.strip() for v in values.get("REVENUE_INTERNAL_HOSTS", "").split(",") if v.strip()),
             origin=values.get("REVENUE_ORIGIN", "http://127.0.0.1:8080"),
             session_seconds=integer(values, "REVENUE_SESSION_SECONDS", "3600"),
             turn_timeout_seconds=integer(values, "REVENUE_TURN_TIMEOUT_SECONDS", "120"), gateway=gateway,

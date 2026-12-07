@@ -3,6 +3,7 @@
 .env
 .e.v.
 .env.*
+!.env.example
 .e.v.*
 .local/
 __pycache__/
