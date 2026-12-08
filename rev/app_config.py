@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 from dotenv import dotenv_values
 
 ROOT = Path(__file__).resolve().parent.parent
-RELEASE = "0.8.0"
+RELEASE = "0.9.0"
 BLOCKED = ("New revenue queries are unavailable. Your request is saved. "
            "Start a new request after service is available; "
            "this request will not run automatically.")
@@ -29,7 +29,7 @@ def environment_values(env_file=ROOT / ".env", *, environ=None):
 
 def integer(values, name, default):
     try:
-        return int(values.get(name, default))
+        return int(values.get(name) or default)
     except (ValueError, TypeError):
         raise ValueError(f"Invalid {name}") from None
 
@@ -51,7 +51,7 @@ class GatewaySettings:
     max_output_tokens: int
     reasoning_effort: str | None = None
     max_input_tokens: int = 0
-    max_input_bytes: int = 0
+    max_input_bytes: int = 64000
     model_url: str = ""
 
     def __post_init__(self):
@@ -63,23 +63,21 @@ class GatewaySettings:
         if self.model_url:
             model = urlsplit(self.model_url)
             if (model.scheme not in ("http", "https") or not model.hostname or model.username or model.password
-                    or model.query or model.fragment or model.path.rstrip("/") and not model.path.rstrip("/").endswith("/v1")
-                    or model.scheme == "http" and model.hostname not in ("localhost", "127.0.0.1", "::1")):
-                raise ValueError("Model URL requires trusted HTTPS (or development loopback) and an API base ending /v1 or a root URL")
+                    or model.query or model.fragment or model.path.rstrip("/") and not model.path.rstrip("/").endswith("/v1")):
+                raise ValueError("Model URL requires an HTTP(S) API root or a base ending /v1")
         if (not self.model_alias or len(self.model_alias) > 200 or any(c.isspace() for c in self.model_alias)
                 or not self.mcp_server_id or len(self.mcp_server_id) > 200
                 or any(c not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-." for c in self.mcp_server_id)):
             raise ValueError("Configured model alias and MCP server identity required")
-        if (self.model_key == self.mcp_key or any(not isinstance(key, str) or len(key) < 20
-                or any(c.isspace() for c in key) for key in (self.model_key, self.mcp_key))):
+        if (self.model_key == self.mcp_key or any(not isinstance(key, str) or not key
+                or any(c.isspace() for c in key) for key in (self.model_key, self.mcp_key)) or len(self.mcp_key) < 20):
             raise ValueError("Separate scoped model and MCP credentials required")
         if type(self.max_output_tokens) is not int or not 1 <= self.max_output_tokens <= 1_000_000:
             raise ValueError("Invalid REVENUE_MODEL_MAX_OUTPUT_TOKENS")
         if self.reasoning_effort not in (None, "none", "minimal", "low", "medium", "high", "xhigh"):
             raise ValueError("Invalid REVENUE_MODEL_REASONING_EFFORT")
         if (type(self.max_input_tokens) is not int or type(self.max_input_bytes) is not int
-                or not 0 <= self.max_input_tokens <= 10_000_000 or not 0 <= self.max_input_bytes <= 4_000_000
-                or bool(self.max_input_tokens) != bool(self.max_input_bytes)):
+                or not 0 <= self.max_input_tokens <= 10_000_000 or not 1 <= self.max_input_bytes <= 4_000_000):
             raise ValueError("Invalid qualified model input limits")
 
     @property
@@ -199,10 +197,10 @@ class Settings:
                 model_alias=values.get("REVENUE_MODEL_ALIAS", ""),
                 mcp_server_id=values.get("REVENUE_MCP_SERVER_ID", ""),
                 model_key=values.get("REVENUE_MODEL_KEY", ""), mcp_key=values.get("REVENUE_MCP_KEY", ""),
-                max_output_tokens=integer(values, "REVENUE_MODEL_MAX_OUTPUT_TOKENS", "0"),
+                max_output_tokens=integer(values, "REVENUE_MODEL_MAX_OUTPUT_TOKENS", "4096"),
                 reasoning_effort=values.get("REVENUE_MODEL_REASONING_EFFORT") or None,
                 max_input_tokens=integer(values,"REVENUE_MODEL_MAX_INPUT_TOKENS","0"),
-                max_input_bytes=integer(values,"REVENUE_MODEL_MAX_INPUT_BYTES","0"),
+                max_input_bytes=integer(values,"REVENUE_MODEL_MAX_INPUT_BYTES","64000"),
                 model_url=values.get("REVENUE_MODEL_URL", ""),
             )
         return cls(

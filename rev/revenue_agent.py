@@ -312,8 +312,6 @@ def create_runtime(settings, store, config):
     async def preflight():
         if settings.environment == "production":
             raise QualificationError("mcp_replay","production_contract_not_qualified")
-        if not gateway.max_input_tokens or not gateway.max_input_bytes:
-            raise QualificationError("model_limits","explicit_input_limits_required")
         retried = False
         async with httpx.AsyncClient(trust_env=False, timeout=10, follow_redirects=False,verify=settings.http_verify(),event_hooks={"request":[propagate]}) as client:
             async def discover(stage, path, key, params=None, *, base_url=None):

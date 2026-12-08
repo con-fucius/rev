@@ -3,6 +3,7 @@ import importlib.util
 import json
 import logging
 import os
+import re
 from pathlib import Path
 import secrets
 import socket
@@ -51,32 +52,30 @@ def prepare():
 
     services = os.getenv('REVENUE_LOCAL_MODE', 'demo') == 'services'
     if services:
-        required = ('REVENUE_MODEL_URL', 'REVENUE_MODEL_ALIAS', 'REVENUE_MODEL_KEY',
-                    'REVENUE_MODEL_MAX_INPUT_TOKENS', 'REVENUE_MODEL_MAX_INPUT_BYTES',
-                    'REVENUE_MODEL_MAX_OUTPUT_TOKENS', 'REVENUE_MCP_URL')
+        required = ('REVENUE_MODEL_URL', 'REVENUE_MODEL_ALIAS', 'REVENUE_MODEL_KEY', 'REVENUE_MCP_URL')
         missing = [name for name in required if not os.getenv(name)]
         if missing:
             raise SetupError('Set these existing-service values in .env: '+', '.join(missing))
         upstream = urlsplit(os.environ['REVENUE_MCP_URL'])
-        allow_http = os.getenv('REVENUE_MCP_ALLOW_HTTP', '0')
-        if allow_http not in ('0', '1'):
-            raise SetupError('REVENUE_MCP_ALLOW_HTTP must be0 or1')
         if (not upstream.hostname or upstream.username or upstream.password or upstream.query or upstream.fragment
-                or upstream.scheme not in ('http', 'https') or upstream.scheme == 'http'
-                and upstream.hostname not in ('localhost', '127.0.0.1', '::1', 'host.docker.internal') and allow_http != '1'):
-            raise SetupError('Remote MCP requires HTTPS, or explicit REVENUE_MCP_ALLOW_HTTP=1 for an approved private qualification network')
-        auth, token = os.getenv('REVENUE_MCP_AUTH', 'bearer_token'), os.getenv('REVENUE_MCP_TOKEN', '')
-        transport = os.getenv('REVENUE_MCP_TRANSPORT', 'http')
+                or upstream.scheme not in ('http', 'https')):
+            raise SetupError('Set REVENUE_MCP_URL to the existing HTTP(S) MCP endpoint')
+        token = os.getenv('REVENUE_MCP_TOKEN', '')
+        auth = os.getenv('REVENUE_MCP_AUTH') or ('bearer_token' if token else 'none')
+        if auth == 'bearer_token' and not token:
+            auth = 'none'
+        transport = os.getenv('REVENUE_MCP_TRANSPORT') or 'http'
         if transport not in ('http', 'sse') or auth not in ('none', 'bearer_token'):
             raise SetupError('Qualify other MCP auth/transports first; supported: http/sse and none/bearer_token')
-        if (auth == 'bearer_token' and (len(token) < 20 or any(c.isspace() for c in token))
+        if (auth == 'bearer_token' and any(c.isspace() for c in token)
                 or auth == 'none' and token):
-            raise SetupError('Set a bare MCP bearer token of at least20 characters, or explicit none auth with no token')
-        from rev.business_context import load_package
-        try:
-            load_package(Path('/approved-content'))
-        except (OSError, ValueError, KeyError):
-            raise SetupError('Place a validated approved package in .local/approved-content: context.json, reference_cases.json, manifest.json') from None
+            raise SetupError('Set the existing MCP token without a Bearer prefix or whitespace; leave blank for an unauthenticated MCP')
+        table = os.getenv('REVENUE_TABLE', '').strip()
+        if not table and not (STATE/'app/content/context.json').is_file():
+            raise SetupError('Set REVENUE_TABLE to the table name; database.table is also supported')
+        if table and (not 1 <= len(table.split('.')) <= 3 or any(
+                not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]{0,63}', name) for name in table.split('.'))):
+            raise SetupError('REVENUE_TABLE must be table, database.table or catalog.database.table')
     key = os.getenv('GEMINI_API_KEY', '')
     model = os.getenv('GEMINI_MODEL', 'gemini-3.5-flash-lite')
     if not services and (not key or key.startswith('replace-') or not model.startswith('gemini-')):
@@ -180,15 +179,17 @@ def prepare():
         'REVENUE_MODEL_REASONING_EFFORT': 'medium', 'REVENUE_METRICS_KEY': values['metrics'],
         'REVENUE_INTERNAL_HOSTS': 'app'}
     if services:
-        for name in ('REVENUE_MODEL_URL', 'REVENUE_MODEL_ALIAS', 'REVENUE_MODEL_KEY',
-                     'REVENUE_MODEL_MAX_INPUT_TOKENS', 'REVENUE_MODEL_MAX_INPUT_BYTES',
-                     'REVENUE_MODEL_MAX_OUTPUT_TOKENS'):
+        (STATE/'app/content').mkdir(parents=True, exist_ok=True)
+        for name in ('REVENUE_MODEL_URL', 'REVENUE_MODEL_ALIAS', 'REVENUE_MODEL_KEY'):
             settings[name] = os.environ[name]
+        for name, default in (('REVENUE_MODEL_MAX_INPUT_TOKENS', '0'), ('REVENUE_MODEL_MAX_INPUT_BYTES', '64000'),
+                              ('REVENUE_MODEL_MAX_OUTPUT_TOKENS', '4096')):
+            settings[name] = os.getenv(name) or default
         settings['REVENUE_MODEL_REASONING_EFFORT'] = os.getenv('REVENUE_MODEL_REASONING_EFFORT', '')
         settings['REVENUE_CONTENT_PATH'] = '/run/rev/content'
-        for name in ('context.json', 'reference_cases.json', 'manifest.json'):
-            write('app/content/'+name, (Path('/approved-content')/name).read_bytes())
-            (STATE/'app/content'/name).chmod(0o644)
+        overrides = {name: os.environ[name].strip() for name in ('REVENUE_TABLE', 'REVENUE_DATE_COLUMN',
+            'REVENUE_AMOUNT_COLUMN', 'REVENUE_WATERMARK_COLUMN', 'REVENUE_DATE_ENCODING') if os.getenv(name)}
+        write('setup/source.json', json.dumps(overrides))
     routes = [line.split() for line in Path('/proc/net/route').read_text().splitlines()[1:]]
     gateway = next(route[2] for route in routes if route[1] == '00000000')
     settings['REVENUE_DEV_PROXY_IP'] = socket.inet_ntoa(struct.pack('<L', int(gateway, 16)))
@@ -262,6 +263,57 @@ def register(client, server_id, registration, *, update, name='rev_doris', tools
         raise SetupError('Existing MCP registration differs from the approved local contract')
 
 
+def bootstrap_content(values):
+    """Inspect one configured table and generate private bootstrap files once."""
+    import asyncio
+    import hashlib
+    from rev.business_context import configured_package, data_contract, load_package, schema_matches
+    from rev.report_query import call_query
+    source = json.loads((STATE/'setup/source.json').read_text())
+    directory = STATE/'app/content'
+    previous = load_package(directory)[0] if (directory/'manifest.json').exists() else None
+    target = source.get('REVENUE_TABLE') or '.'.join(previous['context']['table'][k] for k in ('catalog', 'database', 'name'))
+    parts = target.split('.')
+    connection = dict(gateway_url='https://gateway:4000', server_id=values['server_id'],
+                      api_key=values['mcp_key'], ca_bundle=STATE/'setup/ca.pem')
+    async def inspect():
+        if len(parts) == 1:
+            rows = await call_query('SELECT DATABASE() AS database_name', max_rows=1, **connection)
+            database = rows[0].get('database_name') if len(rows) == 1 else None
+            if not isinstance(database, str) or not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]{0,63}', database):
+                raise SetupError('MCP has no default database; set REVENUE_TABLE=database.table')
+            resolved = ['internal', database, parts[0]]
+        else:
+            resolved = ['internal', *parts] if len(parts) == 2 else parts
+        rows = await call_query('DESCRIBE '+'.'.join(resolved), max_rows=65, **connection)
+        return dict(zip(('catalog', 'database', 'name'), resolved, strict=True)), rows
+    table, rows = asyncio.run(inspect())
+    binding = {role: source[name] for role, name in (('date', 'REVENUE_DATE_COLUMN'),
+        ('amount', 'REVENUE_AMOUNT_COLUMN'), ('watermark', 'REVENUE_WATERMARK_COLUMN')) if source.get(name)}
+    if previous:
+        context = previous['context']
+        old_binding, _ = data_contract(context)
+        if (any(context['table'][k] != v for k, v in table.items()) or not schema_matches(context['columns'], rows)
+                or any(old_binding[k] != v for k, v in binding.items())
+                or source.get('REVENUE_DATE_ENCODING', context.get('date_encoding', 'date')) != context.get('date_encoding', 'date')):
+            raise SetupError('The configured source differs from saved work. Use a separate workspace/state for a different source; existing chats are preserved.')
+        return
+    try:
+        package = configured_package(table, rows, binding=binding, date_encoding=source.get('REVENUE_DATE_ENCODING'))
+    except ValueError as error:
+        raise SetupError('Source schema could not initialize: '+str(error)) from None
+    files = {}
+    for name, value in (('context.json', package['context']), ('reference_cases.json', package['reference_cases'])):
+        raw = json.dumps(value, ensure_ascii=False, indent=2).encode()
+        write('app/content/'+name, raw)
+        (directory/name).chmod(0o644)
+        files[name] = hashlib.sha256(raw).hexdigest()
+    write('app/content/manifest.json', json.dumps({'version': package['context']['version'], 'environment': 'internal', 'files': files}))
+    (directory/'manifest.json').chmod(0o644)
+    load_package(directory)
+    print('Reporting schema and agreed revenue rules initialized automatically; load completeness remains unverified.')
+
+
 def connect():
     from dotenv import dotenv_values
     from agno.db.postgres import PostgresDb
@@ -304,12 +356,21 @@ def connect():
         tools = response.json().get('tools', [])
         if len(tools) != 1 or not tools[0]['name'].endswith('exec_query'):
             raise SetupError('Approved MCP tool contract failed')
+    if services:
+        bootstrap_content(values)
     os.environ.update({k: v for k, v in dotenv_values(STATE/'app/service.env', interpolate=False).items() if v is not None})
     settings = Settings.from_env()
     # This runs in the operator container, whose mounted content path is /state/app/content.
     store = Store(settings.database_url, content_root=STATE/'app/content' if services else None)
     try:
         store.migrate()
+        if services:
+            from rev.business_context import data_contract, load_package
+            expected = load_package(STATE/'app/content')[0]['context']
+            active = store.content()['package']['context']
+            if (active['table'] != expected['table'] or data_contract(active)[0] != data_contract(expected)[0]
+                    or active.get('date_encoding', 'date') != expected.get('date_encoding', 'date')):
+                raise SetupError('The configured source differs from PostgreSQL saved work; use the matching state or a separate workspace.')
         provision_native(PostgresDb(db_engine=store.engine, db_schema='public', create_schema=False))
         store.set_queries_enabled('local-setup', True)
     finally:

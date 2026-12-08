@@ -16,7 +16,7 @@ elif test "$#" != 0; then
   echo 'Usage: bash deploy/local/start.sh [--existing-services]' >&2; exit 1
 fi
 export REVENUE_LOCAL_STATE="../../.local/$mode"
-mkdir -p ".local/$mode" .local/trust .local/approved-content
+mkdir -p ".local/$mode" .local/trust
 "${compose[@]}" build "${build[@]}"
 "${compose[@]}" run --rm --no-deps prepare
 "${compose[@]}" stop "${services[@]}"

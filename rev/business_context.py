@@ -153,6 +153,45 @@ def deployment_contract(package):
             "data_contract": data_contract(c)}
 
 
+def configured_package(table, rows, *, binding=None, date_encoding=None):
+    """Bootstrap the agreed revenue rules from the configured table's real schema."""
+    from datetime import datetime, timezone
+    package, _ = load_package()
+    context = package["context"]
+    columns = {row["Field"]: {"type": row["Type"]} for row in rows}
+    if not columns or len(columns) != len(rows):
+        raise ValueError("invalid_content_schema")
+    binding = dict(binding or {})
+    dates = [name for name in ("id_date", "revenue_date") if name in columns]
+    if "date" not in binding:
+        if len(dates) != 1:
+            raise ValueError("Set REVENUE_DATE_COLUMN to the reporting-date column")
+        binding["date"] = dates[0]
+    binding.setdefault("amount", "net_revenue")
+    binding.setdefault("watermark", "inserted_at")
+    if any(name not in columns for name in binding.values()):
+        raise ValueError("Configured date, amount or load-time column is missing; check the optional column overrides")
+    encoding = date_encoding or ("yyyymmdd" if canonical_type(columns[binding["date"]]["type"]) == "INT" else "date")
+    signature = json.dumps([table, columns, binding, encoding], sort_keys=True)
+    version = "configured-" + hashlib.sha256(signature.encode()).hexdigest()[:16]
+    context.update(version=version, environment="internal", synthetic=False,
+        owner="Configured revenue source", effective_date=datetime.now(timezone(timedelta(hours=3))).date().isoformat(),
+        disclaimer="Values from the configured source. Load completeness is unverified; reported values are observations.",
+        table={**table, "production_binding_approved": True}, columns=columns, binding=binding, date_encoding=encoding,
+        grain="Rows as stored in the configured source; no uniqueness, deduplication or complete-snapshot assumption.",
+        load={"mode": "observed", "note": "The load-time column does not establish reporting completeness."}, sources=[])
+    context.pop("fixture", None)
+    context["columns"][binding["date"]]["meaning"] = "Reporting date in Africa/Nairobi; normalized to SQL DATE by the app."
+    context["columns"][binding["amount"]]["meaning"] = "Configured net revenue in KES; preserve reversals and missing values."
+    context["columns"][binding["watermark"]]["meaning"] = "Load timestamp; not proof that a reporting day is complete."
+    context["metric"]["formula"] = f"SUM({binding['amount']})"
+    context["report"] = {"name": "Revenue", "dimensions": [name for name in columns if name not in binding.values()]}
+    package["reference_cases"] = {"context_version": version, "synthetic": False,
+        "purpose": "Built-in arithmetic check, not an acceptance result for the configured database.",
+        "cases": [{"name": "decimal_arithmetic", "input_values": ["0.1000000", "0.2000000"], "expected_sum": "0.3000000"}]}
+    return validate_package(package)[0]
+
+
 def load_package(root=ROOT):
     context, version, reference_data = _read_reviewed(root)
     package, _ = validate_package({"context": context,

@@ -10,12 +10,39 @@ from sqlalchemy import create_engine, select, text, update
 
 from rev.app_config import Settings
 from rev.app_store import Store, StoreError, audit, content_versions
-from rev.business_context import load_package, validate_package
+from rev.business_context import configured_package, load_package, validate_package
 from rev.report_query import AnalysisPlan, prepare_analysis
 from rev.revenue_app import create_app
 
 
 class ContentValidation(unittest.TestCase):
+    def test_configured_source_uses_live_schema_without_fictional_load_or_categories(self):
+        table = {'catalog': 'internal', 'database': 'company', 'name': 'daily'}
+        rows = [{'Field': 'id_date', 'Type': 'int'}, {'Field': 'ds_pay_type', 'Type': 'text'},
+                {'Field': 'revn_type', 'Type': 'text'}, {'Field': 'revn_sub_type', 'Type': 'text'},
+                {'Field': 'net_revenue', 'Type': 'decimal(38,7)'}, {'Field': 'inserted_at', 'Type': 'datetimev2(6)'}]
+        package = configured_package(table, rows)
+        context = package['context']
+        self.assertEqual(context['date_encoding'], 'yyyymmdd')
+        self.assertEqual(context['binding'], {'date': 'id_date', 'amount': 'net_revenue', 'watermark': 'inserted_at'})
+        self.assertEqual(context['load']['mode'], 'observed')
+        self.assertNotIn('fixture', context)
+        self.assertNotIn('watermark', context['load'])
+        self.assertNotIn('values', context['columns']['revn_type'])
+        self.assertFalse(context['synthetic'])
+        self.assertEqual(context['metric']['formula'], 'SUM(net_revenue)')
+        self.assertEqual(context['version'], configured_package(table, rows)['context']['version'])
+        renamed = [{'Field': 'calendar', 'Type': 'date'}, {'Field': 'amount', 'Type': 'decimal(38,7)'},
+                   {'Field': 'loaded', 'Type': 'datetimev2(6)'}]
+        binding = {'date': 'calendar', 'amount': 'amount', 'watermark': 'loaded'}
+        other = configured_package({**table, 'name': 'another'}, renamed, binding=binding)
+        self.assertEqual(other['context']['date_encoding'], 'date')
+        self.assertNotEqual(other['context']['version'], context['version'])
+        with self.assertRaises(ValueError):
+            configured_package(table, rows+[rows[0]])
+        with self.assertRaises(ValueError):
+            configured_package(table, rows, date_encoding='epoch')
+
     def test_integer_calendar_binding_is_explicit_and_physical_filters_remain_numeric(self):
         package, _ = load_package()
         context = package['context']

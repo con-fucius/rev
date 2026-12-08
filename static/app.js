@@ -192,7 +192,7 @@ function savedResult(run) {
     };
     const chartControls = element("div", undefined, "chart-controls");
     chartControls.append(show); section.append(chartControls, plot);
-  } else if (run.result.complete && run.result.total_rows >= 2 && run.result.total_rows <= 100 &&
+  } else if ((run.result.complete || run.result.observed) && run.result.total_rows >= 2 && run.result.total_rows <= 100 &&
       run.result.column_types.filter(t => ["date","text"].includes(t)).length === 1 &&
       (run.result.column_types.includes("date") || run.result.total_rows <= 30)) {
     const measures = run.result.column_types.map((t,i) => ["decimal","integer"].includes(t) ? i : -1).filter(i => i >= 0);
@@ -251,10 +251,11 @@ function dailyChart(series) {
   return figure;
 }
 function resultChart(data) {
+  const qualification = data.complete ? "" : " Completeness unverified; observed values only.";
   if (data.kind === "line") {
     const figure = dailyChart({...data, currency:data.unit, points:data.points.map(p => ({date:p.label,value:p.value}))});
     figure.querySelector("svg").setAttribute("aria-label", `${data.label}; ${data.period}; all ${data.points.length} saved observations`);
-    figure.querySelector("figcaption").textContent = `${data.label} (${data.unit}) · all ${data.points.length} saved observations · ${data.period} · watermark ${data.watermark || "unavailable"}. Exact values are in the table.`;
+    figure.querySelector("figcaption").textContent = `${data.label} (${data.unit}) · all ${data.points.length} saved observations · ${data.period} · watermark ${data.watermark || "unavailable"}. Exact values are in the table.${qualification}`;
     for (const title of figure.querySelectorAll("circle title")) title.textContent = title.textContent.replace("KES", data.unit);
     return figure;
   }
@@ -285,7 +286,7 @@ function resultChart(data) {
     const bar = add("rect",{x:Math.min(x(0),x(values[i])),y,width:values[i] === 0 ? 0 : Math.max(1,Math.abs(x(values[i])-x(0))),height:22,class:"chart-bar",tabindex:0});
     const tip = document.createElementNS(ns,"title"); tip.textContent = `${point.label}: ${data.unit} ${point.value}`; bar.append(tip);
   });
-  figure.append(svg,element("figcaption",`${data.label} (${data.unit}) · all ${values.length} saved categories · ${data.period} · watermark ${data.watermark || "unavailable"}. Bars use a zero baseline; exact values are in the table.`));
+  figure.append(svg,element("figcaption",`${data.label} (${data.unit}) · all ${values.length} saved categories · ${data.period} · watermark ${data.watermark || "unavailable"}. Bars use a zero baseline; exact values are in the table.${qualification}`));
   return figure;
 }
 function render(runs) {

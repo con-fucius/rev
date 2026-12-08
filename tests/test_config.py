@@ -20,7 +20,9 @@ class ConfigurationTests(unittest.TestCase):
             self.assertEqual(settings.connection()["model_url"], base)
         self.assertEqual(GatewaySettings(**values, model_url="https://mlops.internal/qwen/v1").model_base_url,
                          "https://mlops.internal/qwen/v1")
-        for base in ("http://mlops.internal/v1", "https://user:secret@mlops.internal/v1",
+        self.assertEqual(GatewaySettings(**values, model_url="http://mlops.internal/v1").model_base_url,
+                         "http://mlops.internal/v1")
+        for base in ("https://user:secret@mlops.internal/v1",
                      "https://mlops.internal/v1?key=private", "https://mlops.internal/v1/chat/completions"):
             with self.subTest(base=base), self.assertRaises(ValueError):
                 GatewaySettings(**values, model_url=base)
@@ -101,14 +103,24 @@ class ConfigurationTests(unittest.TestCase):
             with self.subTest(fields=list(changes)), self.assertRaises(ValueError):
                 GatewaySettings(**{**values, **changes})
 
-    def test_model_output_budget_is_explicit_and_provider_options_optional(self):
+    def test_model_budgets_have_defaults_and_provider_options_are_optional(self):
         values = {"REVENUE_DATABASE_URL": "postgresql+psycopg://localhost/db",
             "REVENUE_ORIGIN": "https://revenue.internal", "REVENUE_ENABLE_CONVERSATION": "1",
             "REVENUE_GATEWAY_URL": "https://gateway.internal", "REVENUE_MODEL_ALIAS": "approved-primary",
             "REVENUE_MODEL_KEY": "m" * 32, "REVENUE_MCP_KEY": "q" * 32,
             "REVENUE_MCP_SERVER_ID": "approved-doris"}
-        with self.assertRaisesRegex(ValueError, "MAX_OUTPUT_TOKENS"):
-            Settings.from_env("absent.env", environ=values)
+        defaults = Settings.from_env("absent.env", environ=values)
+        self.assertEqual(defaults.gateway.max_output_tokens, 4096)
+        self.assertEqual(defaults.gateway.max_input_bytes, 64000)
+        self.assertEqual(defaults.gateway.max_input_tokens, 0)
+        self.assertIsNone(defaults.gateway.reasoning_effort)
         settings = Settings.from_env("absent.env", environ={**values, "REVENUE_MODEL_MAX_OUTPUT_TOKENS": "4096"})
         self.assertEqual(settings.gateway.max_output_tokens, 4096)
         self.assertIsNone(settings.gateway.reasoning_effort)
+        blank = Settings.from_env("absent.env", environ={**values, "REVENUE_MODEL_MAX_OUTPUT_TOKENS": "",
+            "REVENUE_MODEL_MAX_INPUT_TOKENS": "", "REVENUE_MODEL_MAX_INPUT_BYTES": ""})
+        self.assertEqual(blank.gateway.max_output_tokens, defaults.gateway.max_output_tokens)
+        self.assertEqual(blank.gateway.max_input_bytes, defaults.gateway.max_input_bytes)
+        for value in ("-1", "not-a-number", "0"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                Settings.from_env("absent.env", environ={**values, "REVENUE_MODEL_MAX_INPUT_BYTES": value})

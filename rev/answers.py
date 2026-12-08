@@ -17,7 +17,8 @@ def chart_spec(result, measure=None):
     types, names, rows = result["column_types"], result["columns"], result["rows"]
     dimensions = [i for i, kind in enumerate(types) if kind in ("date", "text")]
     measures = [i for i, kind in enumerate(types) if kind in ("decimal", "integer")]
-    if not result["complete"] or len(dimensions) != 1 or not measures or not 2 <= len(rows) <= 100:
+    observed = result.get("execution_evidence", {}).get("load_contract", {}).get("mode") == "observed"
+    if (not result["complete"] and not observed) or len(dimensions) != 1 or not measures or not 2 <= len(rows) <= 100:
         raise ValueError("chart_unavailable")
     x, y = dimensions[0], measures[0] if measure is None else measure
     if y not in measures or len({r[x] for r in rows}) != len(rows):
@@ -32,7 +33,7 @@ def chart_spec(result, measure=None):
     points = [{"label": str(row[x]), "value": str(row[y])} for row in rows]
     return {"kind": kind, "points": sorted(points, key=lambda p: p["label"]) if kind == "line" else points,
             "label": labels[y], "dimension": labels[x], "unit": units[y], "period": result["period"],
-            "watermark": result["watermark"], "complete": True}
+            "watermark": result["watermark"], "complete": result["complete"]}
 
 
 def result_view(result, number):

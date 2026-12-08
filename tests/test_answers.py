@@ -17,6 +17,9 @@ class AnswerTests(unittest.TestCase):
         data = result(rows=[["voice","-2.125","3"],["data","9.75","6"]])
         self.assertEqual(chart_spec(data)["points"], [{"label":"voice","value":"-2.125"},{"label":"data","value":"9.75"}])
         self.assertEqual(chart_spec(data,2)["unit"],"percent")
+        observed = chart_spec({**data, "complete": False, "execution_evidence": {"load_contract": {"mode": "observed"}}})
+        self.assertFalse(observed["complete"])
+        self.assertEqual(observed["points"], chart_spec(data)["points"])
         for changed in (dict(complete=False),dict(rows=[["voice","1","3"]]),dict(rows=[["voice","1","3"],["voice","2","4"]]),dict(rows=[["voice",None,"3"],["data","2","4"]])):
             with self.subTest(changed=changed),self.assertRaises(ValueError):
                 chart_spec({**data,**changed})

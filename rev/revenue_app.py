@@ -116,8 +116,9 @@ def create_app(settings: Settings, store: Store | None = None, *, runtime=None):
                              "Contact support with this reference if the problem continues."}, status_code=status)
 
     def public_result(data):
-        return {key: data[key] for key in ("columns", "column_types", "complete", "context_version",
-                "watermark", "currency", "period", "synthetic", "column_labels", "column_units", "quality") if key in data}
+        return {**{key: data[key] for key in ("columns", "column_types", "complete", "context_version",
+                "watermark", "currency", "period", "synthetic", "column_labels", "column_units", "quality") if key in data},
+                "observed": data.get("execution_evidence", {}).get("load_contract", {}).get("mode") == "observed"}
 
     def public_run(row):
         # Query text, saved rows and internal context stay in protected storage.

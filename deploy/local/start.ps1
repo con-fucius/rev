@@ -10,7 +10,6 @@ $compose = @('compose', '--env-file', '.env', '-f', 'deploy/local/compose.yaml')
 $services = @('app', 'gateway')
 $build = @('app')
 if ($ExistingServices) {
-    New-Item -ItemType Directory -Force -Path '.local/approved-content' | Out-Null
     $compose += @('-f', 'deploy/local/services.yaml')
 } else {
     $build += 'doris-mcp'

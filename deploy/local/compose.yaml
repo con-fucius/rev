@@ -1,4 +1,7 @@
 name: rev-local
+x-logging: &logging
+  driver: json-file
+  options: {max-size: "10m", max-file: "3"}
 x-setup: &setup
   image: revenue-agent:development
   user: "${LOCAL_UID:-10001}:${LOCAL_GID:-10001}"
@@ -11,6 +14,7 @@ x-setup: &setup
   read_only: true
   tmpfs: ["/tmp:rw,nosuid,noexec,size=32m,mode=1777"]
   networks: [private]
+  logging: *logging
 services:
   prepare:
     <<: *setup
@@ -37,7 +41,8 @@ services:
     profiles: [operator]
     command: [metadata]
   postgres:
-    image: postgres@sha256:f4610795587492cd4fb887c2dc3de301b813278bb6f616992061141b5f15ac36
+    logging: *logging
+    image: postgres:16.15-alpine3.23@sha256:8dc5ce2495b2aeafbf033e4be590764f611248e9eb8495b5202170a6afcb64a4
     env_file:
       - path: ${REVENUE_LOCAL_STATE:-../../.local/demo}/postgres/service.env
         required: false
@@ -58,6 +63,7 @@ services:
     depends_on:
       postgres: {condition: service_healthy}
   doris:
+    logging: *logging
     image: apache/doris@sha256:50b67409cd81501c75004f035f265bd8e5d2696d1c26e94f6bd5cd3d5dd8bf68
     platform: linux/amd64
     environment:
@@ -82,6 +88,7 @@ services:
     security_opt: [no-new-privileges:true]
     stop_grace_period: 45s
   doris-init:
+    logging: *logging
     image: apache/doris@sha256:50b67409cd81501c75004f035f265bd8e5d2696d1c26e94f6bd5cd3d5dd8bf68
     user: "${LOCAL_UID:-10001}:${LOCAL_GID:-10001}"
     entrypoint: [/bin/bash, -ec]
@@ -100,6 +107,7 @@ services:
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
   doris-mcp:
+    logging: *logging
     image: revenue-doris-mcp:local
     build: ./mcp
     init: true
@@ -122,7 +130,8 @@ services:
     cpus: 1
     stop_grace_period: 15s
   gateway:
-    image: ghcr.io/berriai/litellm-non_root@sha256:0e7bd1769216fa9894d24cad48d4896466b50905b2a69009de81034f9cd5af1b
+    logging: *logging
+    image: ghcr.io/berriai/litellm-non_root:v1.108.23-lts@sha256:0e7bd1769216fa9894d24cad48d4896466b50905b2a69009de81034f9cd5af1b
     platform: linux/amd64
     user: "${LOCAL_UID:-10001}:${LOCAL_GID:-10001}"
     init: true
@@ -163,6 +172,7 @@ services:
       gateway: {condition: service_healthy}
       doris-mcp: {condition: service_healthy}
   app:
+    logging: *logging
     image: revenue-agent:development
     build: {context: ../..}
     env_file:

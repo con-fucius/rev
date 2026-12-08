@@ -4,8 +4,6 @@ services:
   prepare:
     environment:
       REVENUE_LOCAL_MODE: services
-    volumes:
-      - ../../.local/approved-content:/approved-content:ro
   app:
     extra_hosts: [host.docker.internal:host-gateway]
     volumes:
