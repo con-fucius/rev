@@ -41,6 +41,24 @@ docker pull ghcr.io/berriai/litellm-non_root:v1.108.23-lts
 
 Optional operator inspection checks the configured table's schema and comments. PowerShell: set `$env:REVENUE_LOCAL_STATE = '../../.local/services'`, then run `docker compose --env-file .env -f deploy/local/compose.yaml -f deploy/local/services.yaml run --rm --no-deps metadata-check`. Linux: prefix the Docker command with `LOCAL_UID=$(id -u) LOCAL_GID=$(id -g) REVENUE_LOCAL_STATE=../../.local/services`. Protected evidence stays under `.local/services/setup`; its credential is never given to chat. EXPLAIN remains outside the app.
 
+## Browser test without Docker
+
+Single-user test; the production app is unchanged. Install **Python 3.12**. Copy `.env.services.example` to `.env` and replace the five examples with your model URL/alias/key, MCP URL and table. Add `REVENUE_MCP_TOKEN` only if required.
+
+From the extracted test package or repository directory, run in Windows PowerShell:
+
+```powershell
+py -3.12 -m venv .local/browser-test-runtime
+.local/browser-test-runtime/Scripts/python.exe -m pip install -r scripts/browser_test.requirements.txt
+.local/browser-test-runtime/Scripts/python.exe -m scripts.browser_test
+```
+
+Open the printed URL, normally `http://127.0.0.1:8081`. Ask a question with explicit reporting dates. Inspect the answer, paginated table and expandable SQL. `REVENUE_LOCAL_PORT` changes the port; optional `REVENUE_CA_BUNDLE` supplies a trusted PEM CA. Stop with **Ctrl+C**.
+
+No Docker, PostgreSQL, SQLite, local gateway or model download. Up to eight turns remain in memory; stopping clears them. This direct HTTP test uses the MCP 0.6.1 `exec_query` contract, a two-minute turn cap and at most three distinct reads. If execution is uncertain, further questions are blocked: confirm the query has ended before repeating it. It does not qualify company sign-in, gateway policy or production recovery.
+
+Local checks verified real 30-day values, grouped monthly arithmetic, clarification and browser pagination/SQL display against synthetic Doris data. Gemini also returned HTTP503 high-demand errors. Remaining live failure/recovery checks were not completed; company Qwen/MCP qualification is still required.
+
 ## Local demo with synthetic data
 
 The demo also runs Doris and MCP containers. Allow about 20 GB free disk and 6 GiB Docker memory for the full stack; no model weights are downloaded.
@@ -190,7 +208,7 @@ These findings remain part of the handoff; successful HTTP/discovery alone is ne
 | Component | Finding and disposition |
 | --- | --- |
 | **Doris MCP 0.6.1** — unmodified commit `81305ffbf97482e29abf70dc0ba9be928ed39df5` | Hardcoded two retries/three possible executions after connection loss. A real kill observed `retry_count=1` (~8.422s); ordinary 2 s DB timeout returned retry_count0 (~2.594s). App attempt 1, read-only access, expiry/resource limits and uncertainty blocking cannot suppress server replay. **Production gate.** |
-| MCP 0.6.1 result contract | `exec_query` uses `sql`, `max_rows`, `timeout` in seconds. Omit legacy catalog/database arguments that synthesize `USE` batches; use validated fully qualified SQL. No reliable truncation flag: bounded extra-row detection is required. Preserve Decimal strings and NULL; HTTP200 may contain a tool failure. `/health` is liveness only. |
+| MCP 0.6.1 result contract | `exec_query` uses `sql`, `max_rows`, `timeout` in seconds. Omit legacy catalog/database arguments that synthesize `USE` batches; use validated fully qualified SQL. No reliable truncation flag: bounded extra-row detection is required. Preserve Decimal strings and NULL; HTTP200 may contain a tool failure. `/health` is liveness only. Its keyword scan rejected `exec_mem_limit` in a query hint as blocked `EXEC`; the standalone test uses only the verified `query_timeout` hint. |
 | MCP 0.6.1 masking | Phone/mobile-sensitive numeric aliases can corrupt financial values. Typed fixed transport aliases are rebound after validation; text masking stays enabled. No MCP patch. Internal schema/PII policy needs qualification. |
 | MCP 0.6.1 auth/dependencies | Missing/invalid/public-default tokens were denied; configured token worked; token administration remained disabled. Stateful SDK sessions expire after 30 min; do not assume indefinite stream continuity. The initial 154-package environment had 28 advisory entries. The isolated active 76-distribution runtime had zero known Python advisories, with 37 server files unchanged. This is not an OS scan or a guarantee for another build. |
 | MCP 0.6.1 optional metadata | The three operator schema/comment tools passed isolated-table evaluation. Comments can hide upstream errors behind empty responses; empty text alone does not prove success. EXPLAIN was evaluated but excluded: it needs writable temporary storage and a response limit above its default 4 KiB for ordinary plans. No MCP source changes or wider grants were used. |

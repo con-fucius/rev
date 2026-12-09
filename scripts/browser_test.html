@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Rev Assistant — connection test</title>
+<style nonce="__TOKEN__">
+:root{color-scheme:light dark;font:16px/1.5 system-ui}body{max-width:1000px;margin:2rem auto;padding:0 1rem}
+h1{font-size:1.2rem;font-weight:600}p{margin:.5rem 0}small,.status{opacity:.75}article{border-top:1px solid #80808066;padding:1rem 0}
+.question{font-weight:600}.answer{white-space:pre-wrap}textarea,button,select{font:inherit;border:1px solid #80808088;border-radius:3px;padding:.5rem}
+textarea{box-sizing:border-box;width:100%;resize:vertical}button{cursor:pointer}button:disabled{cursor:default;opacity:.5}
+:focus-visible{outline:1px solid currentColor;outline-offset:2px}form{background:Canvas;padding:1rem 0}
+.scroll{overflow:auto;margin-top:1rem}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th,td{text-align:left;padding:.5rem;border-bottom:1px solid #80808055;white-space:nowrap}th{font-weight:600}
+.pages{display:flex;gap:.75rem;align-items:center;margin:.5rem 0}details{margin:.75rem 0}pre{white-space:pre-wrap;overflow-wrap:anywhere}
+</style>
+<h1>Rev Assistant — connection test</h1>
+<p><small>Single-user test. Memory only; restarting clears this conversation. Direct model/MCP calls; no gateway or production recovery qualification.</small></p>
+<p><small>Values have unverified load completeness. An uncertain query blocks this process; restarting does not prove it was cancelled.</small></p>
+<main id="conversation" aria-live="polite"></main>
+<form id="form"><label for="message">Question</label><textarea id="message" rows="2" maxlength="8000" required></textarea>
+<button id="send" type="submit">Send</button><p id="status" role="status"></p></form>
+<script nonce="__TOKEN__">
+const token="__TOKEN__", conversation=document.querySelector("#conversation"), status=document.querySelector("#status"), send=document.querySelector("#send");
+const rendered=new Map(); let posting=false;
+function node(tag,text){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n;}
+function table(result){
+  const section=node("section"), label=node("p",result.period+" · observed values; completeness unverified"), scroll=node("div");scroll.className="scroll";
+  const grid=node("table"), head=node("thead"), header=node("tr"), body=node("tbody");result.labels.forEach(value=>header.append(node("th",value)));head.append(header);grid.append(head,body);scroll.append(grid);
+  const pages=node("div"), previous=node("button","Previous"), next=node("button","Next"), summary=node("span"), size=node("select");pages.className="pages";
+  size.setAttribute("aria-label","Rows per page");[10,30,100].forEach(n=>{const o=node("option",String(n));o.value=n;size.append(o);});let page=0;
+  function update(){const count=Number(size.value),start=page*count;body.replaceChildren();result.rows.slice(start,start+count).forEach(values=>{const row=node("tr");values.forEach(value=>row.append(node("td",value)));body.append(row);});summary.textContent=result.rows.length?`${start+1}–${Math.min(start+count,result.rows.length)} of ${result.rows.length}`:"No rows";previous.disabled=page===0;next.disabled=start+count>=result.rows.length;}
+  previous.type=next.type="button";previous.onclick=()=>{page--;update();};next.onclick=()=>{page++;update();};size.onchange=()=>{page=0;update();};pages.append(previous,summary,next,size);update();
+  const details=node("details"), sql=node("pre",result.sql);details.append(node("summary","Validated SQL"),sql);section.append(label,scroll,pages,details);return section;
+}
+function render(data){
+  const ids=new Set(data.runs.map(row=>row.id));for(const [id,entry] of rendered){if(!ids.has(id)){entry.article.remove();rendered.delete(id);}}
+  for(const row of data.runs){
+    let entry=rendered.get(row.id);
+    if(!entry){const article=node("article"),question=node("p",row.message),stage=node("p"),answer=node("div"),results=node("div"),error=node("p");question.className="question";stage.className="status";answer.className="answer";article.append(question,stage,answer,results,error);conversation.append(article);entry={article,stage,answer,results,error,count:0};rendered.set(row.id,entry);}
+    entry.stage.textContent=row.status;entry.answer.textContent=row.answer;entry.error.textContent=row.error;
+    for(let i=entry.count;i<row.results.length;i++)entry.results.append(table(row.results[i]));entry.count=row.results.length;
+  }
+  send.disabled=posting||data.busy||data.blocked;
+  status.textContent=data.blocked?"Execution uncertain. Do not repeat the query until its database status is confirmed.":data.busy?"Working; keep this page open.":"Ready";
+}
+let timer;
+async function poll(){clearTimeout(timer);try{const r=await fetch("/test/state",{headers:{"X-Test-Token":token},cache:"no-store"});if(!r.ok)throw Error();const data=await r.json();render(data);if(data.busy)timer=setTimeout(poll,600);}catch{send.disabled=true;status.textContent="Connection unavailable. Reconnecting to the existing test; no question is resent.";timer=setTimeout(poll,1500);}}
+document.querySelector("#form").onsubmit=async event=>{
+  event.preventDefault();if(posting||send.disabled)return;const input=document.querySelector("#message"),message=input.value.trim();if(!message)return;
+  posting=true;send.disabled=true;status.textContent="Sending";
+  try{const response=await fetch("/test/questions",{method:"POST",headers:{"Content-Type":"application/json","X-Test-Token":token},body:JSON.stringify({id:crypto.randomUUID(),message})});if(!response.ok)throw Error();input.value="";}catch{status.textContent="Submission not confirmed. Check the conversation before submitting again.";}finally{posting=false;poll();}
+};document.addEventListener("visibilitychange",()=>{if(!document.hidden)poll();});poll();
+</script></html>
